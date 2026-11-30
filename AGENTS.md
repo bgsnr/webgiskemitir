@@ -10,9 +10,13 @@ Proyek ini memakai `bun.lock`. Gunakan `bun` / `bunx` (bukan npm/yarn/pnpm):
 ```bash
 bun install
 bun run dev
-bun run build
+bun run build   # tsc -b + vite build
 bun run lint
 ```
+
+`bun run build` dan `bun run lint` wajib lolos sebelum tugas dianggap selesai.
+
+TypeScript sengaja dikunci di `~6.0.3` (sama dengan `appgiskemitir`): TypeScript 7 (kompiler native Go) belum punya API pemrograman stabil, sehingga `typescript-eslint` belum bisa berjalan di atasnya. Jangan naikkan ke 7.x sebelum `typescript-eslint` resmi mendukungnya.
 
 ## Kontrak Backend (Single Source of Truth)
 
@@ -35,6 +39,12 @@ bun run lint
   1. `GET /api/v1/map-config` → mengambil kamera default Desa Kemitir, konfigurasi **3D Terrain** (Opsi A default `mapbox://mapbox.mapbox-terrain-dem-v1`; otomatis beralih ke Opsi B bila Admin mengubahnya), daftar basemap Mapbox, `orthophoto`, `layerGroups`, `overlayPresets`, dan `designTokens`.
   2. `GET /api/v1/layers` → mengambil daftar seluruh layer spasial aktif beserta `tileUrlTemplate` (`.mvt`), `pmtilesUrl`, `styleConfig`, `groupCode`, `defaultOpacity`, dan `metadata`.
 - **Dilarang** hardcode daftar layer atau memuat GeoJSON besar. Gunakan Vector Tiles MVT dari backend `bekemitir` (`type: 'vector'`, URL `/api/v1/tiles/:slug/{z}/{x}/{y}.mvt`).
+- **Wajib `maxzoom` (14–15) & `bounds` pada setiap Vector Source:** Pasang `minzoom: layer.minZoom`, `maxzoom: Math.min(layer.maxZoom, 14)` (maks `15` jika presisi persil), dan `bounds: layer.bbox` pada setiap source `vector` (termasuk `observations`). Mapbox GL JS melakukan *client-side overzooming* tajam hingga z22 tanpa mengirim request `.mvt` baru (z18 memicu 256× lebih banyak tile dibanding z14), sedangkan `bounds` mencegah banjir request tile kosong ke cakrawala saat kamera 3D miring (`pitch: 45°`). Backend mengembalikan `204 No Content` untuk tile kosong dan `Cache-Control` / `ETag` terpisah antara layer statis dan dinamis (`observations`).
+- **Hemat Kuota Free Tier Mapbox (50.000 Map Loads/bulan) & ToS:**
+  - Mapbox GL JS v2/v3 dihitung per **Map Load** (setiap inisialisasi `new mapboxgl.Map(...)`, berlaku 1 sesi maks 12 jam dengan request tile basemap/terrain *unlimited*), bukan per tile.
+  - **Jaga 1 instance `mapboxgl.Map` tetap hidup** saat berpindah menu peta tematik (menu 2–8) atau panel/tab — hindari *unmount → remount* yang memicu Map Load baru, dan waspadai remount berulang saat *development* (HMR/StrictMode).
+  - Ganti basemap dengan `map.setStyle(...)` pada instance yang sama (tidak menambah Map Load).
+  - **Dilarang** mem-proxy atau men-cache tile basemap/terrain Mapbox di server sendiri (melanggar ToS Mapbox dan tidak menghemat Map Loads). Cache tile di backend `bekemitir` hanya untuk melindungi server/PostGIS kita sendiri.
 
 ## 11 Menu Utama WebGIS
 
@@ -48,7 +58,9 @@ bun run lint
 8. Prioritas Penanganan
 9. Laporan Masyarakat
 10. Edukasi / Informasi
-11. Admin *(validasi masyarakat, upload `.zip` shapefile, kelola layer & `PATCH /api/v1/map-config`)*
+11. Admin *(validasi masyarakat, upload GeoJSON via `POST /api/v1/layers/import-geojson`, kelola layer, dan skala ketinggian 3D via `PATCH /api/v1/map-config` — hanya `terrainExaggeration`)*
+
+Konfigurasi raster (`.tif` → `.pmtiles`, pendaftaran layer raster, sumber terrain DTM, key orthofoto) adalah urusan **developer** lewat Postman / `/api/v1/docs` ke backend. **Jangan** menambahkan form upload `.tif`/`.pmtiles` atau isian key/URL `.pmtiles` di web. Storage memakai **RustFS** (bukan Cloudflare R2).
 
 Halaman peta tematik (menu 2–8) wajib memakai **1 komponen peta multi-layer yang sama** dengan preset layer awal berbeda.
 
