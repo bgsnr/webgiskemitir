@@ -7,7 +7,7 @@ export const MAPBOX_TOKEN = (import.meta.env.VITE_MAPBOX_ACCESS_TOKEN || '').tri
 export interface ApiEnvelope<T> {
   success: boolean
   data?: T
-  error?: { code: string; message: string }
+  error?: { code: string; message: string; details?: { field: string; message: string }[] }
   meta?: { nextCursor?: string | null; limit?: number }
 }
 
@@ -45,14 +45,16 @@ export interface MapConfig {
     mode: 'external_dem' | 'pmtiles_dtm' | 'off'
     type: 'raster-dem'
     url: string | null
+    tileUrlTemplate: string | null
     encoding: 'terrarium' | 'mapbox'
     tileSize: number
     exaggeration: number
   }
   orthophoto: {
     enabled: boolean
-    r2PmtilesKey: string | null
+    pmtilesKey: string | null
     pmtilesUrl: string | null
+    tileUrlTemplate: string | null
     opacity: number
   }
   basemaps: BasemapItem[]
@@ -74,6 +76,7 @@ export interface SpatialLayer {
   layerType: 'vector_mvt' | 'raster_pmtiles'
   geometryType: 'Point' | 'LineString' | 'Polygon' | 'MultiPolygon' | 'Geometry' | 'Raster'
   tileUrlTemplate: string | null
+  rasterTileUrlTemplate: string | null
   pmtilesUrl: string | null
   minZoom: number
   maxZoom: number
@@ -110,16 +113,6 @@ export interface AuthUser {
   role: 'anon' | 'petugas' | 'admin'
 }
 
-export interface ImportJob {
-  id: string
-  layerName: string
-  layerSlug: string
-  fileType: string
-  status: string
-  errorMessage: string | null
-  createdAt: string
-}
-
 async function apiRequest<T>(path: string, init: RequestInit = {}, allowRefresh = true): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -140,7 +133,9 @@ async function apiRequest<T>(path: string, init: RequestInit = {}, allowRefresh 
 
   const json = (await res.json()) as ApiEnvelope<T>
   if (!res.ok || !json.success || json.data === undefined) {
-    throw new Error(json.error?.message || `HTTP ${res.status}`)
+    const detail = json.error?.details?.[0]
+    const message = json.error?.message || `HTTP ${res.status}`
+    throw new Error(detail ? `${message} (${detail.field}: ${detail.message})` : message)
   }
   return json.data
 }
@@ -163,5 +158,9 @@ export const api = {
       body: JSON.stringify({ email, password, clientType: 'web' }),
     }),
   logout: () => apiRequest<{ loggedOut: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
-  getImports: () => apiRequest<{ items: ImportJob[] }>('/api/v1/imports'),
+  importGeoJsonLayer: (payload: { slug: string; name: string; geojson: unknown }) =>
+    apiRequest<{ layer: SpatialLayer }>('/api/v1/layers/import-geojson', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 }

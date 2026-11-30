@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
-import { Layers, Mountain, SlidersHorizontal, X } from 'lucide-react'
+import { Crosshair, Layers, Mountain, SlidersHorizontal, X } from 'lucide-react'
 import tokens from '../design-tokens.json'
 import { API_BASE, MAPBOX_TOKEN, type MapConfig, type SpatialLayer } from '../lib/api'
 
@@ -35,14 +35,73 @@ const OBSERVATIONS_PSEUDO_LAYER: SpatialLayer = {
   layerType: 'vector_mvt',
   geometryType: 'Point',
   tileUrlTemplate: '/api/v1/tiles/observations/{z}/{x}/{y}.mvt',
+  rasterTileUrlTemplate: null,
   pmtilesUrl: null,
   minZoom: 0,
-  maxZoom: 20,
-  bbox: [110.26, -7.24, 110.32, -7.2],
+  maxZoom: 14,
+  bbox: [110.25, -7.25, 110.32, -7.2],
   styleConfig: {},
   isPublic: true,
   featureCount: 0,
   updatedAt: '',
+}
+
+// Layer indeks vegetasi (NDVI/NDRE) memakai legenda skala −1 … +1
+const INDEX_LAYER_PATTERN = /ndvi|ndre/i
+
+// Ambil slug layer dari id source Mapbox (`src-<slug>` atau `src-raster-<slug>`)
+function slugFromSourceId(sourceId: string): string | null {
+  const rasterAt = sourceId.lastIndexOf('src-raster-')
+  if (rasterAt !== -1) return sourceId.slice(rasterAt + 'src-raster-'.length) || null
+  const vectorAt = sourceId.lastIndexOf('src-')
+  if (vectorAt !== -1) return sourceId.slice(vectorAt + 'src-'.length) || null
+  return null
+}
+
+function resolveApiOrFullUrl(template: string): string {
+  return template.startsWith('http://') || template.startsWith('https://')
+    ? template
+    : `${API_BASE}${template}`
+}
+
+function attachRasterLayer(
+  map: mapboxgl.Map,
+  layer: SpatialLayer,
+  state: LayerState
+): void {
+  if (!layer.rasterTileUrlTemplate) return
+  const sourceId = `src-raster-${layer.slug}`
+  const layerId = `lyr-raster-${layer.slug}`
+  const tilesUrl = resolveApiOrFullUrl(layer.rasterTileUrlTemplate)
+
+  if (!map.getSource(sourceId)) {
+    map.addSource(sourceId, {
+      type: 'raster',
+      tiles: [tilesUrl],
+      bounds: layer.bbox,
+      minzoom: layer.minZoom,
+      maxzoom: layer.maxZoom,
+      tileSize: 256,
+    })
+  }
+
+  if (!map.getLayer(layerId)) {
+    // Letakkan layer raster (Orthofoto/Hillshade) di bawah layer vektor lyr-* agar batas & titik tetap di atas
+    const firstVectorLayerId = map
+      .getStyle()
+      ?.layers?.find((l) => l.id.startsWith('lyr-') && !l.id.startsWith('lyr-raster-'))?.id
+
+    map.addLayer(
+      {
+        id: layerId,
+        type: 'raster',
+        source: sourceId,
+        layout: { visibility: state.visible ? 'visible' : 'none' },
+        paint: { 'raster-opacity': state.opacity },
+      },
+      firstVectorLayerId
+    )
+  }
 }
 
 function attachMvtLayer(
@@ -52,14 +111,15 @@ function attachMvtLayer(
 ): void {
   if (!layer.tileUrlTemplate) return
   const sourceId = `src-${layer.slug}`
-  const tilesUrl = `${API_BASE}${layer.tileUrlTemplate}`
+  const tilesUrl = resolveApiOrFullUrl(layer.tileUrlTemplate)
 
   if (!map.getSource(sourceId)) {
     map.addSource(sourceId, {
       type: 'vector',
       tiles: [tilesUrl],
+      bounds: layer.bbox,
       minzoom: layer.minZoom,
-      maxzoom: layer.maxZoom,
+      maxzoom: Math.min(layer.maxZoom || 14, 15),
     })
   }
 
@@ -192,8 +252,33 @@ export function MapWorkspace({
     props: Record<string, unknown>
     lngLat: [number, number]
   } | null>(null)
+  const [tileErrorSlugs, setTileErrorSlugs] = useState<ReadonlySet<string>>(() => new Set())
 
-  const allLayers = [...layers, OBSERVATIONS_PSEUDO_LAYER]
+  // Di-memo agar effect sinkronisasi layer hanya jalan saat daftar layer benar-benar berubah
+  const allLayers = useMemo(() => [...layers, OBSERVATIONS_PSEUDO_LAYER], [layers])
+  const rasterLayers = allLayers.filter((l) => l.layerType === 'raster_pmtiles')
+  const vectorLayers = allLayers.filter((l) => l.layerType !== 'raster_pmtiles')
+  const isLayerVisible = (layer: SpatialLayer) =>
+    (layerState[layer.slug] ?? { visible: true }).visible
+  const visibleRasterLayers = rasterLayers.filter(isLayerVisible)
+  const showIndexLegend = visibleRasterLayers.some(
+    (l) => INDEX_LAYER_PATTERN.test(l.slug) || INDEX_LAYER_PATTERN.test(l.name)
+  )
+  const readyRasterCount = rasterLayers.filter((l) => !tileErrorSlugs.has(l.slug)).length
+  const failedVisibleLayers = allLayers.filter(
+    (l) => tileErrorSlugs.has(l.slug) && isLayerVisible(l)
+  )
+
+  const handleToggleLayer = (slug: string) => {
+    // Reset status gagal saat lapisan dinyalakan/dimatikan ulang (seperti KKN-T)
+    setTileErrorSlugs((prev) => {
+      if (!prev.has(slug)) return prev
+      const next = new Set(prev)
+      next.delete(slug)
+      return next
+    })
+    onToggleLayer(slug)
+  }
   const hasValidToken = Boolean(MAPBOX_TOKEN && MAPBOX_TOKEN.startsWith('pk.') && !MAPBOX_TOKEN.includes('ganti_dengan'))
 
   // Init Mapbox GL JS sekali saja (1 instance untuk semua menu peta tematik)
@@ -221,11 +306,20 @@ export function MapWorkspace({
       setStyleReady(true)
     })
 
+    // Tandai lapisan yang tile-nya gagal dimuat (404/5xx/CORS); 204 tile kosong tidak dihitung error
+    map.on('error', (e) => {
+      const sourceId = (e as unknown as { sourceId?: unknown }).sourceId
+      if (typeof sourceId !== 'string') return
+      const slug = slugFromSourceId(sourceId)
+      if (!slug) return
+      setTileErrorSlugs((prev) => (prev.has(slug) ? prev : new Set(prev).add(slug)))
+    })
+
     map.on('click', (e) => {
       const clickableIds = map
         .getStyle()
         ?.layers?.map((l) => l.id)
-        .filter((id) => id.startsWith('lyr-')) ?? []
+        .filter((id) => id.startsWith('lyr-') && !id.startsWith('lyr-raster-')) ?? []
       if (clickableIds.length === 0) return
 
       const hits = map.queryRenderedFeatures(e.point, { layers: clickableIds })
@@ -254,19 +348,70 @@ export function MapWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasValidToken])
 
-  // Sinkronisasi 3D Terrain (Opsi A Mapbox DEM / Opsi B) saat style siap atau toggle 3D berubah
+  // Sinkronisasi 3D Terrain (Opsi A / AWS Terrarium / Opsi B Local DTM) saat style siap atau toggle 3D berubah
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleReady) return
 
-    if (is3D && mapConfig.terrain.enabled && mapConfig.terrain.url) {
+    // Jika style satelit Mapbox dipakai pada akun "Usage limited" (mapbox.satellite kena 429 Limit -1),
+    // pasang citra satelit Esri World Imagery tepat di bawah jalan/label & di bawah orthofoto drone
+    const activeBm = mapConfig.basemaps.find((b) => b.id === basemapId) ?? mapConfig.basemaps[0]
+    const isSatStyle = Boolean(
+      activeBm?.id.includes('satellite') || activeBm?.styleUrl?.includes('satellite')
+    )
+    if (isSatStyle && !map.getSource('kemitir-sat-fallback')) {
+      map.addSource('kemitir-sat-fallback', {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        maxzoom: 18,
+        attribution: 'Tiles © Esri',
+      })
+      const styleLayers = map.getStyle()?.layers ?? []
+      const firstOverlayOrRoadId = styleLayers.find(
+        (l) => l.type !== 'background' && l.id !== 'mapbox-satellite'
+      )?.id
+      map.addLayer(
+        {
+          id: 'lyr-sat-fallback',
+          type: 'raster',
+          source: 'kemitir-sat-fallback',
+        },
+        firstOverlayOrRoadId
+      )
+    }
+
+    const templateUrl =
+      mapConfig.terrain.mode === 'pmtiles_dtm'
+        ? mapConfig.terrain.tileUrlTemplate
+        : mapConfig.terrain.url?.includes('{z}')
+          ? mapConfig.terrain.url
+          : null
+    const hasDemSource = Boolean(templateUrl || mapConfig.terrain.url)
+
+    if (is3D && mapConfig.terrain.enabled && hasDemSource) {
       if (!map.getSource('kemitir-dem')) {
-        map.addSource('kemitir-dem', {
-          type: 'raster-dem',
-          url: mapConfig.terrain.url,
-          tileSize: mapConfig.terrain.tileSize,
-          maxzoom: 14,
-        })
+        if (templateUrl) {
+          map.addSource('kemitir-dem', {
+            type: 'raster-dem',
+            tiles: [resolveApiOrFullUrl(templateUrl)],
+            encoding: mapConfig.terrain.encoding,
+            tileSize: mapConfig.terrain.tileSize || 256,
+            maxzoom: 15,
+            ...(mapConfig.terrain.mode === 'pmtiles_dtm'
+              ? { bounds: [110.25, -7.25, 110.32, -7.2] as [number, number, number, number] }
+              : {}),
+          })
+        } else if (mapConfig.terrain.url) {
+          map.addSource('kemitir-dem', {
+            type: 'raster-dem',
+            url: mapConfig.terrain.url,
+            tileSize: mapConfig.terrain.tileSize,
+            maxzoom: 14,
+          })
+        }
       }
       map.setTerrain({ source: 'kemitir-dem', exaggeration: mapConfig.terrain.exaggeration })
       if (map.getPitch() < 20) {
@@ -278,18 +423,34 @@ export function MapWorkspace({
         map.easeTo({ pitch: 0, duration: 400 })
       }
     }
-  }, [styleReady, is3D, mapConfig])
+  }, [styleReady, is3D, mapConfig, basemapId])
 
-  // Sinkronisasi multi-layer MVT (visibility & opacity)
+  // Sinkronisasi multi-layer Raster PMTiles (Opsi B) & MVT PostGIS (visibility & opacity)
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleReady) return
 
-    for (const layer of allLayers) {
+    // Pasang raster terlebih dahulu agar selalu berada di bawah layer vektor
+    const sorted = [...allLayers].sort((a, b) =>
+      a.layerType === b.layerType ? 0 : a.layerType === 'raster_pmtiles' ? -1 : 1
+    )
+
+    for (const layer of sorted) {
       const st = layerState[layer.slug] ?? { visible: true, opacity: layer.defaultOpacity }
+      const vis = st.visible ? 'visible' : 'none'
+
+      if (layer.layerType === 'raster_pmtiles') {
+        attachRasterLayer(map, layer, st)
+        const rasterId = `lyr-raster-${layer.slug}`
+        if (map.getLayer(rasterId)) {
+          map.setLayoutProperty(rasterId, 'visibility', vis)
+          map.setPaintProperty(rasterId, 'raster-opacity', st.opacity)
+        }
+        continue
+      }
+
       attachMvtLayer(map, layer, st)
 
-      const vis = st.visible ? 'visible' : 'none'
       const fillId = `lyr-${layer.slug}-fill`
       const outlineId = `lyr-${layer.slug}-outline`
       const lineId = `lyr-${layer.slug}-line`
@@ -312,7 +473,30 @@ export function MapWorkspace({
         map.setPaintProperty(ptId, 'circle-opacity', st.opacity)
       }
     }
-  }, [styleReady, layers, layerState])
+
+    // Jika Admin mengaktifkan orthofoto langsung via map_settings (dan belum ada di spatial_layers)
+    const hasOrthoInLayers = allLayers.some(
+      (l) => l.layerType === 'raster_pmtiles' && l.slug.includes('orthofoto')
+    )
+    if (!hasOrthoInLayers && mapConfig.orthophoto.enabled && mapConfig.orthophoto.tileUrlTemplate) {
+      const orthoPseudo: SpatialLayer = {
+        ...OBSERVATIONS_PSEUDO_LAYER,
+        id: 'builtin-orthophoto',
+        slug: '__orthophoto',
+        name: 'Orthofoto Drone Desa Kemitir',
+        layerType: 'raster_pmtiles',
+        geometryType: 'Raster',
+        tileUrlTemplate: null,
+        rasterTileUrlTemplate: mapConfig.orthophoto.tileUrlTemplate,
+        minZoom: 12,
+        maxZoom: 18,
+      }
+      attachRasterLayer(map, orthoPseudo, {
+        visible: true,
+        opacity: mapConfig.orthophoto.opacity,
+      })
+    }
+  }, [styleReady, allLayers, layerState, mapConfig])
 
   // Fly to coordinate jika diklik dari daftar Laporan Masyarakat
   useEffect(() => {
@@ -331,7 +515,51 @@ export function MapWorkspace({
     if (!target?.styleUrl || !mapRef.current) return
     setBasemapId(nextId)
     setStyleReady(false)
+    setTileErrorSlugs(new Set())
     mapRef.current.setStyle(target.styleUrl)
+  }
+
+  // "Kembali ke area peta": fokus ke cakupan lapisan raster yang tampil, atau ke kamera default desa
+  const handleRecenter = () => {
+    const map = mapRef.current
+    if (!map) return
+
+    if (visibleRasterLayers.length > 0) {
+      const [west, south, east, north] = visibleRasterLayers.reduce<[number, number, number, number]>(
+        (acc, l) => [
+          Math.min(acc[0], l.bbox[0]),
+          Math.min(acc[1], l.bbox[1]),
+          Math.max(acc[2], l.bbox[2]),
+          Math.max(acc[3], l.bbox[3]),
+        ],
+        [Infinity, Infinity, -Infinity, -Infinity]
+      )
+      const minZoom = Math.max(...visibleRasterLayers.map((l) => l.minZoom))
+      const maxZoom = Math.max(...visibleRasterLayers.map((l) => l.maxZoom))
+      const camera = map.cameraForBounds(
+        [
+          [west, south],
+          [east, north],
+        ],
+        { padding: 48 }
+      )
+      if (camera?.center !== undefined && typeof camera.zoom === 'number') {
+        map.easeTo({
+          center: camera.center,
+          zoom: Math.min(maxZoom, Math.max(minZoom, camera.zoom)),
+          duration: 700,
+        })
+        return
+      }
+    }
+
+    map.easeTo({
+      center: mapConfig.camera.center,
+      zoom: mapConfig.camera.zoom,
+      bearing: mapConfig.camera.bearing,
+      pitch: is3D ? mapConfig.camera.pitch : 0,
+      duration: 700,
+    })
   }
 
   if (!hasValidToken) {
@@ -370,6 +598,16 @@ export function MapWorkspace({
         <div className="map-controls-inline">
           <button
             type="button"
+            className="ctrl-btn"
+            onClick={handleRecenter}
+            title="Kembali ke cakupan lapisan atau area Desa Kemitir"
+          >
+            <Crosshair size={14} />
+            <span>Kembali ke area peta</span>
+          </button>
+
+          <button
+            type="button"
             className={`ctrl-btn ${is3D ? 'ctrl-btn-active' : ''}`}
             onClick={() => setIs3D((v) => !v)}
             title="Aktifkan/Matikan 3D Terrain"
@@ -401,6 +639,14 @@ export function MapWorkspace({
           </button>
         </div>
       </div>
+
+      {/* Status tile lapisan yang gagal dimuat */}
+      {failedVisibleLayers.length > 0 && (
+        <p className="map-status" role="status">
+          Sebagian tile lapisan tidak tersedia ({failedVisibleLayers.map((l) => l.name).join(', ')}).
+          Periksa kelengkapan tile atau cakupan raster.
+        </p>
+      )}
 
       {/* Right Multi-Layer Overlay Drawer */}
       {drawerOpen && (
@@ -437,39 +683,126 @@ export function MapWorkspace({
             </div>
           </div>
 
-          <div className="drawer-section drawer-scroll">
-            <div className="section-label">Layer Spasial (PostGIS MVT)</div>
-            {allLayers.map((layer) => {
-              const st = layerState[layer.slug] ?? { visible: true, opacity: layer.defaultOpacity }
-              return (
-                <div key={layer.slug} className="layer-row">
-                  <label className="layer-check">
-                    <input
-                      type="checkbox"
-                      checked={st.visible}
-                      onChange={() => onToggleLayer(layer.slug)}
-                    />
-                    <span className="layer-name">
-                      {layer.layerCode ? <code className="layer-code">{layer.layerCode}</code> : null}
-                      {layer.name}
-                    </span>
-                  </label>
-                  {st.visible && (
-                    <div className="layer-opacity">
-                      <span>Opasitas</span>
-                      <input
-                        type="range"
-                        min={10}
-                        max={100}
-                        value={Math.round(st.opacity * 100)}
-                        onChange={(e) => onOpacityChange(layer.slug, Number(e.target.value) / 100)}
-                      />
-                      <span className="mono-num">{Math.round(st.opacity * 100)}%</span>
-                    </div>
-                  )}
+          <div className="drawer-scroll">
+            <div className="drawer-section">
+              <div className="section-label">Lapisan Raster Geodesi (PMTiles)</div>
+              {rasterLayers.length === 0 ? (
+                <p className="layer-hint">
+                  Belum ada lapisan raster Geodesi terdaftar. Daftarkan file <code>.pmtiles</code>{' '}
+                  lewat menu Admin.
+                </p>
+              ) : (
+                <>
+                  <p className="layer-hint">Pilih lapisan raster di atas peta dasar.</p>
+                  <div className="raster-card-list">
+                    {rasterLayers.map((layer) => {
+                      const st = layerState[layer.slug] ?? {
+                        visible: true,
+                        opacity: layer.defaultOpacity,
+                      }
+                      const failed = tileErrorSlugs.has(layer.slug)
+                      return (
+                        <div key={layer.slug}>
+                          <label className="raster-card">
+                            <input
+                              type="checkbox"
+                              checked={st.visible}
+                              onChange={() => handleToggleLayer(layer.slug)}
+                            />
+                            <span>
+                              {layer.name}
+                              <small>
+                                {layer.layerCode ? `${layer.layerCode} · ` : ''}
+                                {`z${layer.minZoom}–z${layer.maxZoom}`}
+                              </small>
+                            </span>
+                            <span className={`availability ${failed ? 'failed' : 'ready'}`}>
+                              {failed ? 'Tile gagal' : 'Siap'}
+                            </span>
+                          </label>
+                          {st.visible && (
+                            <div className="raster-card-opacity">
+                              <label className="opacity-head" htmlFor={`opacity-${layer.slug}`}>
+                                <span>Opasitas</span>
+                                <output className="mono-num" htmlFor={`opacity-${layer.slug}`}>
+                                  {Math.round(st.opacity * 100)}%
+                                </output>
+                              </label>
+                              <input
+                                id={`opacity-${layer.slug}`}
+                                type="range"
+                                min={0}
+                                max={100}
+                                value={Math.round(st.opacity * 100)}
+                                onChange={(e) =>
+                                  onOpacityChange(layer.slug, Number(e.target.value) / 100)
+                                }
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+
+              {showIndexLegend && (
+                <div className="index-legend">
+                  <p className="eyebrow">Skala indeks</p>
+                  <div className="color-scale" aria-hidden="true" />
+                  <div className="scale-values">
+                    <span>−1</span>
+                    <span>0</span>
+                    <span>+1</span>
+                  </div>
+                  <p className="layer-hint">
+                    Nilai indeks vegetasi, bukan kelas risiko kekeringan.
+                  </p>
                 </div>
-              )
-            })}
+              )}
+
+              {rasterLayers.length > 0 && (
+                <p className="layer-status" role="status">
+                  {readyRasterCount} dari {rasterLayers.length} lapisan raster siap ditampilkan.
+                </p>
+              )}
+            </div>
+
+            <div className="drawer-section">
+              <div className="section-label">Layer Vektor (PostGIS MVT)</div>
+              {vectorLayers.map((layer) => {
+                const st = layerState[layer.slug] ?? { visible: true, opacity: layer.defaultOpacity }
+                return (
+                  <div key={layer.slug} className="layer-row">
+                    <label className="layer-check">
+                      <input
+                        type="checkbox"
+                        checked={st.visible}
+                        onChange={() => handleToggleLayer(layer.slug)}
+                      />
+                      <span className="layer-name">
+                        {layer.layerCode ? <code className="layer-code">{layer.layerCode}</code> : null}
+                        {layer.name}
+                      </span>
+                    </label>
+                    {st.visible && (
+                      <div className="layer-opacity">
+                        <span>Opasitas</span>
+                        <input
+                          type="range"
+                          min={10}
+                          max={100}
+                          value={Math.round(st.opacity * 100)}
+                          onChange={(e) => onOpacityChange(layer.slug, Number(e.target.value) / 100)}
+                        />
+                        <span className="mono-num">{Math.round(st.opacity * 100)}%</span>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
           </div>
 
           <div className="drawer-section legend-section">

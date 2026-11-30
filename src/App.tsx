@@ -12,13 +12,13 @@ import {
   Settings,
   Users,
 } from 'lucide-react'
+import tokens from './design-tokens.json'
 import { MapWorkspace, type LayerState } from './components/MapWorkspace'
 import { AdminView, DashboardView, EducationView, ReportsView } from './components/SideViews'
 import {
   api,
   type AuthUser,
   type DroughtSummary,
-  type ImportJob,
   type MapConfig,
   type Observation,
   type SpatialLayer,
@@ -110,7 +110,6 @@ export default function App() {
   const [observations, setObservations] = useState<Observation[]>([])
   const [severityFilter, setSeverityFilter] = useState('all')
   const [user, setUser] = useState<AuthUser | null>(null)
-  const [imports, setImports] = useState<ImportJob[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const [layerState, setLayerState] = useState<Record<string, LayerState>>({
@@ -121,32 +120,29 @@ export default function App() {
     null
   )
 
-  const loadCoreData = useCallback(async () => {
-    setLoadError(null)
-    try {
-      const [cfg, layerRes, sumRes, obsRes] = await Promise.all([
-        api.getMapConfig(),
-        api.getLayers(),
-        api.getSummary(),
-        api.getObservations(),
-      ])
-      setMapConfig(cfg)
-      setLayers(layerRes.items)
-      setSummary(sumRes)
-      setObservations(obsRes.items)
+  // setState hanya di dalam callback .then/.catch (setelah data tiba), tidak sinkron di dalam effect
+  const loadCoreData = useCallback(() => {
+    Promise.all([api.getMapConfig(), api.getLayers(), api.getSummary(), api.getObservations()])
+      .then(([cfg, layerRes, sumRes, obsRes]) => {
+        setLoadError(null)
+        setMapConfig(cfg)
+        setLayers(layerRes.items)
+        setSummary(sumRes)
+        setObservations(obsRes.items)
 
-      setLayerState((prev) => {
-        const next: Record<string, LayerState> = {
-          observations: prev.observations ?? { visible: true, opacity: 1 },
-        }
-        for (const l of layerRes.items) {
-          next[l.slug] = prev[l.slug] ?? { visible: true, opacity: l.defaultOpacity }
-        }
-        return next
+        setLayerState((prev) => {
+          const next: Record<string, LayerState> = {
+            observations: prev.observations ?? { visible: true, opacity: 1 },
+          }
+          for (const l of layerRes.items) {
+            next[l.slug] = prev[l.slug] ?? { visible: true, opacity: l.defaultOpacity }
+          }
+          return next
+        })
       })
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Gagal terhubung ke backend bekemitir.')
-    }
+      .catch((err: unknown) => {
+        setLoadError(err instanceof Error ? err.message : 'Gagal terhubung ke backend bekemitir.')
+      })
   }, [])
 
   useEffect(() => {
@@ -156,17 +152,6 @@ export default function App() {
       .then((res) => setUser(res.user))
       .catch(() => setUser(null))
   }, [loadCoreData])
-
-  useEffect(() => {
-    if (user?.role === 'admin') {
-      api
-        .getImports()
-        .then((res) => setImports(res.items))
-        .catch(() => setImports([]))
-    } else {
-      setImports([])
-    }
-  }, [user])
 
   const handleSeverityFilter = async (sev: string) => {
     setSeverityFilter(sev)
@@ -222,118 +207,119 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <nav className="sidebar" aria-label="Menu Utama WebGIS">
-        <div className="brand-block">
-          <div className="brand-mark" aria-hidden="true" />
-          <div>
-            <div className="brand-name">Kemitir Tangguh</div>
-            <div className="brand-sub">WebGIS Kekeringan Desa</div>
-          </div>
+      <header className="top">
+        <div>
+          <span className="eyebrow top-eyebrow">Proyek KKN-T · {tokens.brand.appName}</span>
+          <h1>WebGIS Desa Kemitir</h1>
         </div>
+        <p className="top-meta">Sumowono, Kabupaten Semarang</p>
+      </header>
 
-        <div className="nav-scroll">
-          {sections.map((section) => (
-            <div key={section} className="nav-group">
-              <div className="nav-group-label">{section}</div>
-              {MENUS.filter((m) => m.section === section).map((item) => {
-                const Icon = item.icon
-                const active = activeMenu === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`nav-item ${active ? 'nav-item-active' : ''}`}
-                    onClick={() => handleSelectMenu(item)}
-                  >
-                    <Icon size={15} />
-                    <span>{item.label}</span>
-                  </button>
-                )
-              })}
+      <div className="app-body">
+        <nav className="sidebar" aria-label="Menu Utama WebGIS">
+          <div className="nav-scroll">
+            {sections.map((section) => (
+              <div key={section} className="nav-group">
+                <div className="nav-group-label">{section}</div>
+                {MENUS.filter((m) => m.section === section).map((item) => {
+                  const Icon = item.icon
+                  const active = activeMenu === item.id
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`nav-item ${active ? 'nav-item-active' : ''}`}
+                      onClick={() => handleSelectMenu(item)}
+                    >
+                      <Icon size={15} />
+                      <span>{item.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
+          </div>
+
+          <div className="sidebar-footer">
+            <span className={`status-dot ${loadError ? 'status-err' : 'status-ok'}`} />
+            <span>{loadError ? 'Backend terputus' : 'PostGIS Terhubung'}</span>
+          </div>
+        </nav>
+
+        <main className="workspace-main">
+          {loadError && !mapConfig ? (
+            <div className="token-empty-state">
+              <div className="token-empty-box">
+                <h2>Tidak Dapat Terhubung ke Backend</h2>
+                <p>{loadError}</p>
+                <p className="muted-line">
+                  Pastikan server <code>bekemitir</code> berjalan (<code>bun run dev</code>) dan{' '}
+                  <code>VITE_API_BASE_URL</code> di <code>.env</code> sesuai.
+                </p>
+                <button type="button" className="btn-primary" onClick={loadCoreData}>
+                  Coba Lagi
+                </button>
+              </div>
             </div>
-          ))}
-        </div>
-
-        <div className="sidebar-footer">
-          <span className={`status-dot ${loadError ? 'status-err' : 'status-ok'}`} />
-          <span>{loadError ? 'Backend terputus' : 'PostGIS Terhubung'}</span>
-        </div>
-      </nav>
-
-      <main className="workspace-main">
-        {loadError && !mapConfig ? (
-          <div className="token-empty-state">
-            <div className="token-empty-box">
-              <h2>Tidak Dapat Terhubung ke Backend</h2>
-              <p>{loadError}</p>
-              <p className="muted-line">
-                Pastikan server <code>bekemitir</code> berjalan (<code>bun run dev</code>) dan{' '}
-                <code>VITE_API_BASE_URL</code> di <code>.env</code> sesuai.
-              </p>
-              <button type="button" className="btn-primary" onClick={loadCoreData}>
-                Coba Lagi
-              </button>
+          ) : !mapConfig ? (
+            <div className="token-empty-state">
+              <span className="muted-line">Memuat konfigurasi spasial Desa Kemitir...</span>
             </div>
-          </div>
-        ) : !mapConfig ? (
-          <div className="token-empty-state">
-            <span className="muted-line">Memuat konfigurasi spasial Desa Kemitir...</span>
-          </div>
-        ) : currentMenu.isMap ? (
-          <MapWorkspace
-            mapConfig={mapConfig}
-            layers={layers}
-            layerState={layerState}
-            activePresetSlug={activePresetSlug}
-            focusCoord={focusCoord}
-            menuTitle={currentMenu.label}
-            onToggleLayer={(slug) =>
-              setLayerState((prev) => ({
-                ...prev,
-                [slug]: {
-                  visible: !(prev[slug]?.visible ?? true),
-                  opacity: prev[slug]?.opacity ?? 0.8,
-                },
-              }))
-            }
-            onOpacityChange={(slug, opacity) =>
-              setLayerState((prev) => ({
-                ...prev,
-                [slug]: { visible: prev[slug]?.visible ?? true, opacity },
-              }))
-            }
-            onApplyPreset={handleApplyPreset}
-          />
-        ) : activeMenu === 'dashboard' ? (
-          <DashboardView
-            summary={summary}
-            mapConfig={mapConfig}
-            layers={layers}
-            observations={observations}
-            onOpenMap={() => setActiveMenu('peta-dasar')}
-            onFocusObservation={handleFocusObservation}
-          />
-        ) : activeMenu === 'laporan' ? (
-          <ReportsView
-            observations={observations}
-            severityFilter={severityFilter}
-            onFilterChange={handleSeverityFilter}
-            onFocusObservation={handleFocusObservation}
-          />
-        ) : activeMenu === 'edukasi' ? (
-          <EducationView />
-        ) : (
-          <AdminView
-            user={user}
-            mapConfig={mapConfig}
-            layers={layers}
-            imports={imports}
-            onAuthChange={setUser}
-            onConfigUpdated={setMapConfig}
-            onRefreshAll={loadCoreData}
-          />
-        )}
-      </main>
+          ) : currentMenu.isMap ? (
+            <MapWorkspace
+              mapConfig={mapConfig}
+              layers={layers}
+              layerState={layerState}
+              activePresetSlug={activePresetSlug}
+              focusCoord={focusCoord}
+              menuTitle={currentMenu.label}
+              onToggleLayer={(slug) =>
+                setLayerState((prev) => ({
+                  ...prev,
+                  [slug]: {
+                    visible: !(prev[slug]?.visible ?? true),
+                    opacity: prev[slug]?.opacity ?? 0.8,
+                  },
+                }))
+              }
+              onOpacityChange={(slug, opacity) =>
+                setLayerState((prev) => ({
+                  ...prev,
+                  [slug]: { visible: prev[slug]?.visible ?? true, opacity },
+                }))
+              }
+              onApplyPreset={handleApplyPreset}
+            />
+          ) : activeMenu === 'dashboard' ? (
+            <DashboardView
+              summary={summary}
+              mapConfig={mapConfig}
+              layers={layers}
+              observations={observations}
+              onOpenMap={() => setActiveMenu('peta-dasar')}
+              onFocusObservation={handleFocusObservation}
+            />
+          ) : activeMenu === 'laporan' ? (
+            <ReportsView
+              observations={observations}
+              severityFilter={severityFilter}
+              onFilterChange={handleSeverityFilter}
+              onFocusObservation={handleFocusObservation}
+            />
+          ) : activeMenu === 'edukasi' ? (
+            <EducationView />
+          ) : (
+            <AdminView
+              user={user}
+              mapConfig={mapConfig}
+              layers={layers}
+              onAuthChange={setUser}
+              onConfigUpdated={setMapConfig}
+              onRefreshAll={loadCoreData}
+            />
+          )}
+        </main>
+      </div>
     </div>
   )
 }

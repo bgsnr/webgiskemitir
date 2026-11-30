@@ -5,7 +5,6 @@ import {
   api,
   type AuthUser,
   type DroughtSummary,
-  type ImportJob,
   type MapConfig,
   type Observation,
   type SpatialLayer,
@@ -130,7 +129,7 @@ export function DashboardView({
             </div>
             <div>
               <dt>Orthofoto Drone (Opsi B)</dt>
-              <dd>{mapConfig.orthophoto.enabled ? 'Aktif (PMTiles R2)' : 'Belum diaktifkan (Opsi A)'}</dd>
+              <dd>{mapConfig.orthophoto.enabled ? 'Aktif (PMTiles di storage)' : 'Belum diaktifkan (Opsi A)'}</dd>
             </div>
             <div>
               <dt>Preset Overlay Tersedia</dt>
@@ -279,7 +278,6 @@ export function AdminView({
   user,
   mapConfig,
   layers,
-  imports,
   onAuthChange,
   onConfigUpdated,
   onRefreshAll,
@@ -287,7 +285,6 @@ export function AdminView({
   user: AuthUser | null
   mapConfig: MapConfig
   layers: SpatialLayer[]
-  imports: ImportJob[]
   onAuthChange: (user: AuthUser | null) => void
   onConfigUpdated: (next: MapConfig) => void
   onRefreshAll: () => void
@@ -298,12 +295,69 @@ export function AdminView({
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const [terrainMode, setTerrainMode] = useState(mapConfig.terrain.mode)
-  const [terrainUrl, setTerrainUrl] = useState(
-    mapConfig.terrain.url ?? 'mapbox://mapbox.mapbox-terrain-dem-v1'
-  )
+  // Admin hanya mengatur tampilan (skala ketinggian). Sumber terrain & orthofoto (.pmtiles di RustFS)
+  // diatur developer lewat PATCH /api/v1/map-config (Postman / /api/v1/docs), bukan dari web.
   const [exaggeration, setExaggeration] = useState(mapConfig.terrain.exaggeration)
-  const [orthoKey, setOrthoKey] = useState(mapConfig.orthophoto.r2PmtilesKey ?? '')
+  const terrainSourceLabel =
+    mapConfig.terrain.mode === 'pmtiles_dtm'
+      ? 'DTM drone (.pmtiles di storage)'
+      : mapConfig.terrain.mode === 'external_dem'
+        ? 'Mapbox 3D Terrain'
+        : 'Nonaktif (2D)'
+
+  // Form unggah layer vektor GeoJSON (EPSG:4326)
+  const [gjFile, setGjFile] = useState<File | null>(null)
+  const [gjSlug, setGjSlug] = useState('')
+  const [gjName, setGjName] = useState('')
+  const [gjStatus, setGjStatus] = useState<string | null>(null)
+  const [gjError, setGjError] = useState<string | null>(null)
+
+  const handlePickGeoJson = (file: File | null) => {
+    setGjFile(file)
+    if (!file) return
+    const base = file.name.replace(/\.(geo)?json$/i, '')
+    if (!gjSlug) {
+      setGjSlug(base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+    }
+    if (!gjName) setGjName(base.replace(/[_-]+/g, ' '))
+  }
+
+  const handleImportGeoJson = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const form = e.currentTarget
+    if (!gjFile) return
+    setGjError(null)
+    setGjStatus(null)
+    if (gjFile.size > 10 * 1024 * 1024) {
+      setGjError('Ukuran file GeoJSON maksimal 10 MB.')
+      return
+    }
+    setBusy(true)
+    try {
+      let geojson: unknown
+      try {
+        geojson = JSON.parse(await gjFile.text())
+      } catch {
+        throw new Error('File bukan JSON yang valid.')
+      }
+      const res = await api.importGeoJsonLayer({
+        slug: gjSlug.trim(),
+        name: gjName.trim(),
+        geojson,
+      })
+      onRefreshAll()
+      setGjStatus(`Layer "${res.layer.name}" tersimpan (${res.layer.featureCount} fitur).`)
+      form.reset()
+      setGjFile(null)
+      setGjSlug('')
+      setGjName('')
+    } catch (err) {
+      setGjError(err instanceof Error ? err.message : 'Gagal mengunggah GeoJSON.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault()
@@ -326,14 +380,9 @@ export function AdminView({
     setStatusMsg(null)
     setBusy(true)
     try {
-      const updated = await api.patchMapConfig({
-        terrainMode,
-        terrainUrl,
-        terrainExaggeration: Number(exaggeration),
-        orthophotoPmtilesKey: orthoKey.trim() === '' ? null : orthoKey.trim(),
-      })
+      const updated = await api.patchMapConfig({ terrainExaggeration: Number(exaggeration) })
       onConfigUpdated(updated)
-      setStatusMsg('Konfigurasi Peta 3D berhasil disimpan ke PostgreSQL.')
+      setStatusMsg('Skala ketinggian 3D tersimpan.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan konfigurasi.')
     } finally {
@@ -409,32 +458,22 @@ export function AdminView({
 
       <div className="two-col">
         <section className="panel">
-          <h2>Pengaturan Peta 3D (Opsi A → Opsi B)</h2>
+          <h2>Pengaturan Peta 3D</h2>
+          <dl className="kv-list">
+            <div>
+              <dt>Sumber terrain</dt>
+              <dd>{terrainSourceLabel}</dd>
+            </div>
+            <div>
+              <dt>Orthofoto drone</dt>
+              <dd>{mapConfig.orthophoto.enabled ? 'Aktif' : 'Tidak aktif'}</dd>
+            </div>
+          </dl>
           <p className="muted-line">
-            Perubahan di sini otomatis berlaku di WebGIS dan Android tanpa build ulang.
+            Sumber terrain & orthofoto diatur developer. Admin hanya mengatur skala ketinggian; perubahan
+            langsung berlaku di WebGIS dan Android.
           </p>
           <form onSubmit={handleSaveMapConfig} className="form-stack">
-            <label>
-              <span>Mode Terrain</span>
-              <select
-                value={terrainMode}
-                onChange={(e) =>
-                  setTerrainMode(e.target.value as MapConfig['terrain']['mode'])
-                }
-              >
-                <option value="external_dem">Opsi A — Mapbox 3D Terrain (external_dem)</option>
-                <option value="pmtiles_dtm">Opsi B — DTM Drone R2 (pmtiles_dtm)</option>
-                <option value="off">2D Saja (off)</option>
-              </select>
-            </label>
-            <label>
-              <span>URL Sumber Terrain DEM</span>
-              <input
-                type="text"
-                value={terrainUrl}
-                onChange={(e) => setTerrainUrl(e.target.value)}
-              />
-            </label>
             <label>
               <span>Skala Ketinggian 3D (Exaggeration: {exaggeration}x)</span>
               <input
@@ -446,19 +485,10 @@ export function AdminView({
                 onChange={(e) => setExaggeration(Number(e.target.value))}
               />
             </label>
-            <label>
-              <span>Key Orthofoto Drone R2 (Opsional — Opsi B)</span>
-              <input
-                type="text"
-                placeholder="pmtiles/orthofoto-kemitir.pmtiles"
-                value={orthoKey}
-                onChange={(e) => setOrthoKey(e.target.value)}
-              />
-            </label>
             {error && <div className="alert-error">{error}</div>}
             {statusMsg && <div className="alert-ok">{statusMsg}</div>}
             <button type="submit" className="btn-primary" disabled={busy}>
-              Simpan Konfigurasi Peta 3D
+              Simpan Skala Ketinggian
             </button>
           </form>
         </section>
@@ -486,31 +516,51 @@ export function AdminView({
             </tbody>
           </table>
 
-          <h2 style={{ marginTop: 20 }}>Riwayat Import Shapefile / Raster ({imports.length})</h2>
-          {imports.length === 0 ? (
-            <p className="muted-line">Belum ada antrean import file.</p>
-          ) : (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Layer</th>
-                  <th>Tipe</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {imports.map((job) => (
-                  <tr key={job.id}>
-                    <td>{job.layerName}</td>
-                    <td>
-                      <code>{job.fileType}</code>
-                    </td>
-                    <td>{job.status}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+          <h2 style={{ marginTop: 20 }}>Tambah / Perbarui Layer dari GeoJSON</h2>
+          <p className="muted-line">
+            Di QGIS: klik kanan layer → <em>Export → Save Features As…</em> → Format{' '}
+            <code>GeoJSON</code>, CRS <code>EPSG:4326 - WGS 84</code>. Maksimal 10 MB. Slug yang
+            sudah ada akan diganti seluruh isinya.
+          </p>
+          <form onSubmit={handleImportGeoJson} className="form-stack">
+            <label>
+              <span>File GeoJSON</span>
+              <input
+                type="file"
+                required
+                accept=".geojson,.json,application/geo+json,application/json"
+                onChange={(e) => handlePickGeoJson(e.target.files?.[0] ?? null)}
+              />
+            </label>
+            <label>
+              <span>Slug Layer</span>
+              <input
+                type="text"
+                required
+                pattern="[a-z0-9-]{2,64}"
+                title="Huruf kecil, angka, dan tanda hubung (-), 2–64 karakter"
+                placeholder="sumur-warga"
+                value={gjSlug}
+                onChange={(e) => setGjSlug(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Nama Tampil di Peta</span>
+              <input
+                type="text"
+                required
+                minLength={2}
+                placeholder="Sumur Warga Musim Kemarau"
+                value={gjName}
+                onChange={(e) => setGjName(e.target.value)}
+              />
+            </label>
+            {gjError && <div className="alert-error">{gjError}</div>}
+            {gjStatus && <div className="alert-ok">{gjStatus}</div>}
+            <button type="submit" className="btn-primary" disabled={busy || !gjFile}>
+              {busy ? 'Mengunggah...' : 'Unggah GeoJSON'}
+            </button>
+          </form>
         </section>
       </div>
     </div>
