@@ -254,6 +254,7 @@ export default function App() {
             <span className={`status-dot ${loadError ? 'status-err' : 'status-ok'}`} />
             <span>{loadError ? 'Backend terputus' : 'PostGIS Terhubung'}</span>
           </div>
+          <p className="sidebar-copyright">© 2026 Tim 3 KKN-T Universitas Diponegoro</p>
         </nav>
 
         <main className="workspace-main">
