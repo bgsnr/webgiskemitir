@@ -95,6 +95,18 @@ code {
   letter-spacing: -0.03em;
 }
 
+.top-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.top-logo {
+  flex-shrink: 0;
+  width: 52px;
+  height: 52px;
+}
+
 .top-eyebrow {
   display: block;
   color: var(--brand-secondary-light);

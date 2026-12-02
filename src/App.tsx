@@ -215,9 +215,12 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="top">
-        <div>
-          <span className="eyebrow top-eyebrow">Proyek KKN-T · {tokens.brand.appName}</span>
-          <h1>WebGIS Desa Kemitir</h1>
+        <div className="top-brand">
+          <img className="top-logo" src="/logo-kknt.png" alt="Logo KKNT Desa Kemitir" width={52} height={52} />
+          <div>
+            <span className="eyebrow top-eyebrow">Proyek KKN-T · {tokens.brand.appName}</span>
+            <h1>WebGIS Desa Kemitir</h1>
+          </div>
         </div>
         <p className="top-meta">Sumowono, Kabupaten Semarang</p>
       </header>
