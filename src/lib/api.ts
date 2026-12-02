@@ -106,12 +106,21 @@ export interface DroughtSummary {
   totalPublicLayers: number
 }
 
+/** UserProfile dari openapi.json bekemitir. */
 export interface AuthUser {
   id: string
-  email: string
+  /** Login admin di web; null untuk warga. */
+  username: string | null
+  email: string | null
+  phone: string | null
   name: string
-  role: 'anon' | 'petugas' | 'admin'
+  role: 'warga' | 'admin'
+  isActive: boolean
+  adminUnitId: string | null
 }
+
+// Endpoint yang tidak boleh memicu refresh otomatis (sudah urusan sesi itu sendiri)
+const NO_REFRESH_PATHS = ['/api/v1/auth/login', '/api/v1/auth/refresh', '/api/v1/auth/logout']
 
 async function apiRequest<T>(path: string, init: RequestInit = {}, allowRefresh = true): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -123,7 +132,7 @@ async function apiRequest<T>(path: string, init: RequestInit = {}, allowRefresh 
     },
   })
 
-  if (res.status === 401 && allowRefresh && !path.startsWith('/api/v1/auth/')) {
+  if (res.status === 401 && allowRefresh && !NO_REFRESH_PATHS.includes(path)) {
     const refresh = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
@@ -152,12 +161,30 @@ export const api = {
     return apiRequest<{ items: Observation[] }>(`/api/v1/observations?${qs.toString()}`)
   },
   getMe: () => apiRequest<{ user: AuthUser }>('/api/v1/auth/me'),
-  login: (email: string, password: string) =>
+  /** Khusus admin: username + kata sandi → cookie httpOnly. */
+  login: (username: string, password: string) =>
     apiRequest<{ user: AuthUser }>('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password, clientType: 'web' }),
+      body: JSON.stringify({ username, password }),
     }),
   logout: () => apiRequest<{ loggedOut: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
+  updateMe: (patch: { name: string }) =>
+    apiRequest<{ user: AuthUser }>('/api/v1/auth/me', { method: 'PATCH', body: JSON.stringify(patch) }),
+  /** Sesi web diperbarui lewat cookie baru; perangkat lain keluar. */
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiRequest<{ user: AuthUser }>('/api/v1/auth/me/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  listUsers: (q: string) =>
+    apiRequest<{ items: AuthUser[] }>(`/api/v1/auth/users?${new URLSearchParams(q ? { q } : {})}`),
+  createAdmin: (payload: { username: string; password: string; name: string }) =>
+    apiRequest<{ user: AuthUser }>('/api/v1/auth/users', { method: 'POST', body: JSON.stringify(payload) }),
+  setUserActive: (id: string, isActive: boolean) =>
+    apiRequest<{ user: AuthUser }>(`/api/v1/auth/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive }),
+    }),
   importGeoJsonLayer: (payload: { slug: string; name: string; geojson: unknown }) =>
     apiRequest<{ layer: SpatialLayer }>('/api/v1/layers/import-geojson', {
       method: 'POST',

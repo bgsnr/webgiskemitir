@@ -122,7 +122,14 @@ export default function App() {
 
   // setState hanya di dalam callback .then/.catch (setelah data tiba), tidak sinkron di dalam effect
   const loadCoreData = useCallback(() => {
-    Promise.all([api.getMapConfig(), api.getLayers(), api.getSummary(), api.getObservations()])
+    // shortcut: laporan gagal dimuat (endpoint /observations sudah diganti /reports di backend) tidak boleh
+    // memblokir peta & panel Admin; hapus .catch ini setelah web dimigrasikan ke /api/v1/reports
+    Promise.all([
+      api.getMapConfig(),
+      api.getLayers(),
+      api.getSummary(),
+      api.getObservations().catch(() => ({ items: [] })),
+    ])
       .then(([cfg, layerRes, sumRes, obsRes]) => {
         setLoadError(null)
         setMapConfig(cfg)

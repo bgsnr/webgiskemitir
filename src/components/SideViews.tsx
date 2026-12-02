@@ -9,6 +9,7 @@ import {
   type Observation,
   type SpatialLayer,
 } from '../lib/api'
+import { MyAccountPanel, UsersPanel } from './AccountPanels'
 
 const SEVERITY_COLOR: Record<string, string> = tokens.droughtSeverity
 
@@ -289,7 +290,7 @@ export function AdminView({
   onConfigUpdated: (next: MapConfig) => void
   onRefreshAll: () => void
 }) {
-  const [email, setEmail] = useState('admin@kemitir.id')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
@@ -364,7 +365,7 @@ export function AdminView({
     setError(null)
     setBusy(true)
     try {
-      const res = await api.login(email, password)
+      const res = await api.login(username.trim(), password)
       onAuthChange(res.user)
       setPassword('')
     } catch (err) {
@@ -403,18 +404,21 @@ export function AdminView({
           </p>
           <form onSubmit={handleLogin} className="form-stack">
             <label>
-              <span>Email</span>
+              <span>Username</span>
               <input
-                type="email"
+                type="text"
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username"
+                autoCapitalize="none"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
               />
             </label>
             <label>
               <span>Kata Sandi</span>
               <input
                 type="password"
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -436,7 +440,7 @@ export function AdminView({
         <div>
           <h1>Panel Admin — {user.name}</h1>
           <p>
-            Masuk sebagai <code>{user.email}</code> ({user.role})
+            Masuk sebagai <code>{user.username ?? user.email}</code> ({user.role})
           </p>
         </div>
         <div className="map-controls-inline">
@@ -562,6 +566,11 @@ export function AdminView({
             </button>
           </form>
         </section>
+      </div>
+
+      <div className="two-col" style={{ marginTop: 16 }}>
+        <MyAccountPanel user={user} onAuthChange={onAuthChange} />
+        <UsersPanel currentUserId={user.id} />
       </div>
     </div>
   )
