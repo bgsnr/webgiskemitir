@@ -1,55 +1,93 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
-import { Crosshair, Layers, Mountain, SlidersHorizontal, X } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Copy,
+  Crosshair,
+  Info,
+  Layers,
+  LocateFixed,
+  MapPin,
+  Mountain,
+  Navigation,
+  PanelLeftOpen,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react'
 import tokens from '../design-tokens.json'
-import { API_BASE, MAPBOX_TOKEN, type MapConfig, type SpatialLayer } from '../lib/api'
+import {
+  API_BASE,
+  MAPBOX_TOKEN,
+  type AccessibilityOverview,
+  type AuthUser,
+  type DusunConcordanceItem,
+  type MapConfig,
+  type ParticipatoryCategory,
+  type ParticipatoryFeatureItem,
+  type PriorityOverview,
+  type PublicReport,
+  type SpatialLayer,
+  type WaterSourceItem,
+} from '../lib/api'
+import {
+  INSPECT_KEY_LABELS,
+  JENIS_KONDISI_LABEL,
+  JENIS_SUMBER_AIR_LABEL,
+  MAP_MENU_META,
+  UAV_SURVEY_FACTS,
+  type ThematicMapMenuId,
+} from '../lib/labels'
+import { MapContextPanel } from './MapContextPanel'
+import { DYNAMIC_BUILTIN_LAYERS } from '../lib/dynamicLayers'
 
 export interface LayerState {
   visible: boolean
   opacity: number
+  order: number
+}
+
+interface SearchEntry {
+  id: string
+  title: string
+  subtitle: string
+  layerSlug: string
+  lng: number
+  lat: number
+  props: Record<string, string | number>
 }
 
 interface Props {
+  menuId: ThematicMapMenuId
   mapConfig: MapConfig
   layers: SpatialLayer[]
   layerState: Record<string, LayerState>
   activePresetSlug: string | null
-  focusCoord: { lng: number; lat: number; zoom?: number } | null
-  menuTitle: string
+  focusCoord: { lng: number; lat: number; zoom?: number; seq?: number } | null
+  waterSources: WaterSourceItem[]
+  accessibility: AccessibilityOverview | null
+  participatoryCategories: ParticipatoryCategory[]
+  participatoryItems: ParticipatoryFeatureItem[]
+  concordancePerDusun: DusunConcordanceItem[]
+  priorityOverview: PriorityOverview | null
+  reports: PublicReport[]
+  user: AuthUser | null
   onToggleLayer: (slug: string) => void
+  onEnsureLayerVisible: (slug: string) => void
   onOpacityChange: (slug: string, opacity: number) => void
+  onMoveLayerOrder: (slug: string, direction: 'up' | 'down') => void
   onApplyPreset: (slug: string) => void
+  onActivateComboOverlay: () => void
+  onFlyTo: (lng: number, lat: number, zoom?: number) => void
+  onOpenMenu: (menu: 'prioritas' | 'admin') => void
+  onPriorityUpdated: (next: PriorityOverview) => void
 }
 
-const OBSERVATIONS_PSEUDO_LAYER: SpatialLayer = {
-  id: 'builtin-observations',
-  slug: 'observations',
-  name: 'Titik Observasi & Laporan Lapangan',
-  description: 'Titik observasi kekeringan dari survei lapangan & aplikasi Android (MVT PostGIS).',
-  groupCode: 'laporan',
-  layerCode: 'L-60',
-  displayOrder: 90,
-  defaultOpacity: 1,
-  metadata: {},
-  layerType: 'vector_mvt',
-  geometryType: 'Point',
-  tileUrlTemplate: '/api/v1/tiles/observations/{z}/{x}/{y}.mvt',
-  rasterTileUrlTemplate: null,
-  pmtilesUrl: null,
-  minZoom: 0,
-  maxZoom: 14,
-  bbox: [110.25, -7.25, 110.32, -7.2],
-  styleConfig: {},
-  isPublic: true,
-  featureCount: 0,
-  updatedAt: '',
-}
-
-// Layer indeks vegetasi (NDVI/NDRE) memakai legenda skala −1 … +1
 const INDEX_LAYER_PATTERN = /ndvi|ndre/i
 
-// Ambil slug layer dari id source Mapbox (`src-<slug>` atau `src-raster-<slug>`)
 function slugFromSourceId(sourceId: string): string | null {
   const rasterAt = sourceId.lastIndexOf('src-raster-')
   if (rasterAt !== -1) return sourceId.slice(rasterAt + 'src-raster-'.length) || null
@@ -64,11 +102,7 @@ function resolveApiOrFullUrl(template: string): string {
     : `${API_BASE}${template}`
 }
 
-function attachRasterLayer(
-  map: mapboxgl.Map,
-  layer: SpatialLayer,
-  state: LayerState
-): void {
+function attachRasterLayer(map: mapboxgl.Map, layer: SpatialLayer, state: LayerState): void {
   if (!layer.rasterTileUrlTemplate) return
   const sourceId = `src-raster-${layer.slug}`
   const layerId = `lyr-raster-${layer.slug}`
@@ -86,7 +120,6 @@ function attachRasterLayer(
   }
 
   if (!map.getLayer(layerId)) {
-    // Letakkan layer raster (Orthofoto/Hillshade) di bawah layer vektor lyr-* agar batas & titik tetap di atas
     const firstVectorLayerId = map
       .getStyle()
       ?.layers?.find((l) => l.id.startsWith('lyr-') && !l.id.startsWith('lyr-raster-'))?.id
@@ -104,11 +137,7 @@ function attachRasterLayer(
   }
 }
 
-function attachMvtLayer(
-  map: mapboxgl.Map,
-  layer: SpatialLayer,
-  state: LayerState
-): void {
+function attachMvtLayer(map: mapboxgl.Map, layer: SpatialLayer, state: LayerState): void {
   if (!layer.tileUrlTemplate) return
   const sourceId = `src-${layer.slug}`
   const tilesUrl = resolveApiOrFullUrl(layer.tileUrlTemplate)
@@ -119,26 +148,56 @@ function attachMvtLayer(
       tiles: [tilesUrl],
       bounds: layer.bbox,
       minzoom: layer.minZoom,
-      maxzoom: Math.min(layer.maxZoom || 14, 15),
+      maxzoom: layer.maxZoom,
     })
   }
 
-  const visibility = state.visible ? 'visible' : 'none'
+  const vis = state.visible ? 'visible' : 'none'
 
-  if (layer.slug === 'observations' || layer.geometryType === 'Point') {
-    const id = `lyr-${layer.slug}-pt`
-    if (!map.getLayer(id)) {
+  if (layer.slug === 'sumber-air') {
+    const ptId = `lyr-${layer.slug}-pt`
+    if (!map.getLayer(ptId)) {
       map.addLayer({
-        id,
+        id: ptId,
         type: 'circle',
         source: sourceId,
-        'source-layer': layer.slug,
-        layout: { visibility },
+        'source-layer': 'sumber-air',
+        layout: { visibility: vis },
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 5, 16, 8],
-          'circle-stroke-color': '#FFFFFF',
-          'circle-stroke-width': 1.5,
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 6, 16, 11],
+          'circle-color': [
+            'match',
+            ['get', 'kondisi_terkini'],
+            'baik',
+            tokens.waterCondition.baik,
+            'berkurang',
+            tokens.waterCondition.berkurang,
+            'kering',
+            tokens.waterCondition.kering,
+            'rusak',
+            tokens.waterCondition.rusak,
+            tokens.waterCondition.baik,
+          ],
+          'circle-stroke-width': 2.5,
+          'circle-stroke-color': '#ffffff',
           'circle-opacity': state.opacity,
+        },
+      })
+    }
+    return
+  }
+
+  if (layer.slug === 'laporan') {
+    const ptId = `lyr-${layer.slug}-pt`
+    if (!map.getLayer(ptId)) {
+      map.addLayer({
+        id: ptId,
+        type: 'circle',
+        source: sourceId,
+        'source-layer': 'laporan',
+        layout: { visibility: vis },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 6, 16, 11],
           'circle-color': [
             'match',
             ['get', 'severity'],
@@ -148,27 +207,119 @@ function attachMvtLayer(
             tokens.droughtSeverity.siaga,
             'waspada',
             tokens.droughtSeverity.waspada,
-            'normal',
             tokens.droughtSeverity.normal,
-            tokens.brand.primary,
           ],
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#ffffff',
+          'circle-opacity': state.opacity,
         },
       })
     }
     return
   }
 
-  if (layer.geometryType === 'LineString') {
-    const id = `lyr-${layer.slug}-line`
-    if (!map.getLayer(id)) {
+  if (layer.slug === 'partisipatif') {
+    const fillId = `lyr-${layer.slug}-fill`
+    const lineId = `lyr-${layer.slug}-line`
+    const ptId = `lyr-${layer.slug}-pt`
+
+    const concordanceColor: mapboxgl.Expression = [
+      'match',
+      ['get', 'kesesuaian'],
+      'tidak_sesuai_underestimated',
+      '#dc2626',
+      'tidak_sesuai_perlu_verifikasi',
+      '#d97706',
+      'sesuai',
+      '#16a34a',
+      ['coalesce', ['get', 'warna'], '#7c3aed'],
+    ]
+
+    if (!map.getLayer(fillId)) {
       map.addLayer({
-        id,
+        id: fillId,
+        type: 'fill',
+        source: sourceId,
+        'source-layer': 'partisipatif',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        layout: { visibility: vis },
+        paint: {
+          'fill-color': concordanceColor,
+          'fill-opacity': state.opacity * 0.42,
+        },
+      })
+    }
+    if (!map.getLayer(lineId)) {
+      map.addLayer({
+        id: lineId,
         type: 'line',
         source: sourceId,
-        'source-layer': layer.slug,
-        layout: { visibility },
+        'source-layer': 'partisipatif',
+        filter: ['in', ['geometry-type'], ['literal', ['LineString', 'Polygon']]],
+        layout: { visibility: vis },
         paint: {
-          'line-color': String(layer.styleConfig.strokeColor || tokens.brand.primary),
+          'line-color': concordanceColor,
+          'line-width': 3,
+          'line-dasharray': [2, 1.2],
+          'line-opacity': state.opacity,
+        },
+      })
+    }
+    if (!map.getLayer(ptId)) {
+      map.addLayer({
+        id: ptId,
+        type: 'circle',
+        source: sourceId,
+        'source-layer': 'partisipatif',
+        filter: ['==', ['geometry-type'], 'Point'],
+        layout: { visibility: vis },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 6.5, 16, 11.5],
+          'circle-color': concordanceColor,
+          'circle-stroke-width': 2.5,
+          'circle-stroke-color': '#10271b',
+          'circle-opacity': state.opacity,
+        },
+      })
+    }
+    return
+  }
+
+  if (layer.slug === 'prioritas-dusun') {
+    const fillId = `lyr-${layer.slug}-fill`
+    const lineId = `lyr-${layer.slug}-outline`
+    if (!map.getLayer(fillId)) {
+      map.addLayer({
+        id: fillId,
+        type: 'fill',
+        source: sourceId,
+        'source-layer': 'prioritas-dusun',
+        layout: { visibility: vis },
+        paint: {
+          'fill-color': [
+            'match',
+            ['get', 'kelas_prioritas'],
+            1,
+            tokens.priorityClass.p1,
+            2,
+            tokens.priorityClass.p2,
+            3,
+            tokens.priorityClass.p3,
+            tokens.priorityClass.p4,
+          ],
+          'fill-opacity': state.opacity * 0.55,
+        },
+      })
+    }
+    if (!map.getLayer(lineId)) {
+      map.addLayer({
+        id: lineId,
+        type: 'line',
+        source: sourceId,
+        'source-layer': 'prioritas-dusun',
+        layout: { visibility: vis },
+        paint: {
+          'line-color': '#10271b',
           'line-width': 2,
           'line-opacity': state.opacity,
         },
@@ -177,38 +328,92 @@ function attachMvtLayer(
     return
   }
 
-  // Polygon / MultiPolygon / Geometry
+  if (layer.slug === 'jalan-desa' || layer.geometryType === 'LineString') {
+    const lineId = `lyr-${layer.slug}-line`
+    if (!map.getLayer(lineId)) {
+      map.addLayer({
+        id: lineId,
+        type: 'line',
+        source: sourceId,
+        'source-layer': layer.slug,
+        layout: { visibility: vis },
+        paint: {
+          'line-color':
+            layer.slug === 'jalan-desa'
+              ? [
+                  'match',
+                  ['get', 'kelas'],
+                  'aspal',
+                  '#0284c7',
+                  'cor',
+                  '#059669',
+                  'tanah',
+                  '#d97706',
+                  '#dc2626',
+                ]
+              : ((layer.styleConfig?.strokeColor as string) || '#0284c7'),
+          'line-width': 3,
+          'line-opacity': state.opacity,
+        },
+      })
+    }
+    return
+  }
+
+  if (layer.geometryType === 'Point') {
+    const ptId = `lyr-${layer.slug}-pt`
+    if (!map.getLayer(ptId)) {
+      map.addLayer({
+        id: ptId,
+        type: 'circle',
+        source: sourceId,
+        'source-layer': layer.slug,
+        layout: { visibility: vis },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 5.5, 16, 10],
+          'circle-color':
+            layer.slug === 'titik-kontrol-geodesi'
+              ? ['match', ['get', 'type'], 'GCP', '#dc2626', '#0284c7']
+              : '#055d2f',
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#ffffff',
+          'circle-opacity': state.opacity,
+        },
+      })
+    }
+    return
+  }
+
   const fillId = `lyr-${layer.slug}-fill`
   const outlineId = `lyr-${layer.slug}-outline`
   if (!map.getLayer(fillId)) {
-    const colorProp = String(layer.styleConfig.fillColorProp || 'status_kekeringan')
     map.addLayer({
       id: fillId,
       type: 'fill',
       source: sourceId,
       'source-layer': layer.slug,
-      layout: { visibility },
+      layout: { visibility: vis },
       paint: {
-        'fill-opacity': state.opacity * 0.55,
         'fill-color': [
           'match',
-          ['coalesce', ['get', colorProp], ['get', 'kelas'], ''],
+          ['coalesce', ['get', 'status_kekeringan'], ['get', 'kelas'], ''],
           'awas',
           tokens.droughtSeverity.awas,
           'tinggi',
           tokens.hazardClass.tinggi,
           'siaga',
           tokens.droughtSeverity.siaga,
-          'sedang',
-          tokens.hazardClass.sedang,
           'waspada',
           tokens.droughtSeverity.waspada,
-          'rendah',
-          tokens.hazardClass.rendah,
+          'sedang',
+          tokens.hazardClass.sedang,
           'normal',
           tokens.droughtSeverity.normal,
+          'rendah',
+          tokens.hazardClass.rendah,
           tokens.brand.primary,
         ],
+        'fill-opacity': state.opacity * 0.5,
       },
     })
   }
@@ -218,70 +423,253 @@ function attachMvtLayer(
       type: 'line',
       source: sourceId,
       'source-layer': layer.slug,
-      layout: { visibility },
+      layout: { visibility: vis },
       paint: {
-        'line-color': String(layer.styleConfig.strokeColor || '#0F172A'),
-        'line-width': 1.5,
-        'line-opacity': Math.min(1, state.opacity + 0.15),
+        'line-color': (layer.styleConfig?.strokeColor as string) || '#0f172a',
+        'line-width': 2,
+        'line-opacity': Math.min(1, state.opacity + 0.2),
       },
     })
   }
 }
 
 export function MapWorkspace({
+  menuId,
   mapConfig,
   layers,
   layerState,
   activePresetSlug,
   focusCoord,
-  menuTitle,
+  waterSources,
+  accessibility,
+  participatoryCategories,
+  participatoryItems,
+  concordancePerDusun,
+  priorityOverview,
+  reports,
+  user,
   onToggleLayer,
+  onEnsureLayerVisible,
   onOpacityChange,
+  onMoveLayerOrder,
   onApplyPreset,
+  onActivateComboOverlay,
+  onFlyTo,
+  onOpenMenu,
+  onPriorityUpdated,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<mapboxgl.Map | null>(null)
+  const searchWrapRef = useRef<HTMLDivElement | null>(null)
+  const accuracyDialogRef = useRef<HTMLDialogElement | null>(null)
+
   const [styleReady, setStyleReady] = useState(false)
   const [is3D, setIs3D] = useState(mapConfig.terrain.enabled)
   const [basemapId, setBasemapId] = useState(
-    () => mapConfig.basemaps.find((b) => b.isDefault)?.id ?? mapConfig.basemaps[0]?.id ?? 'satellite-streets'
+    () => mapConfig.basemaps.find((b) => b.isDefault)?.id ?? mapConfig.basemaps[0]?.id ?? ''
   )
-  const [drawerOpen, setDrawerOpen] = useState(true)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [contextOpen, setContextOpen] = useState(true)
+  const [legendOpen, setLegendOpen] = useState(false)
+  const [accuracyOpen, setAccuracyOpen] = useState(false)
+  const [accuracyTab, setAccuracyTab] = useState<'big' | 'sensor'>('big')
+
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [gpsStatus, setGpsStatus] = useState<string | null>(null)
+  const [copiedCoord, setCopiedCoord] = useState(false)
+
   const [inspected, setInspected] = useState<{
     layerName: string
     props: Record<string, unknown>
     lngLat: [number, number]
   } | null>(null)
-  const [tileErrorSlugs, setTileErrorSlugs] = useState<ReadonlySet<string>>(() => new Set())
+  const [tileErrorSlugs, setTileErrorSlugs] = useState<Set<string>>(() => new Set())
 
-  // Di-memo agar effect sinkronisasi layer hanya jalan saat daftar layer benar-benar berubah
-  const allLayers = useMemo(() => [...layers, OBSERVATIONS_PSEUDO_LAYER], [layers])
-  const rasterLayers = allLayers.filter((l) => l.layerType === 'raster_pmtiles')
-  const vectorLayers = allLayers.filter((l) => l.layerType !== 'raster_pmtiles')
-  const isLayerVisible = (layer: SpatialLayer) =>
-    (layerState[layer.slug] ?? { visible: true }).visible
-  const visibleRasterLayers = rasterLayers.filter(isLayerVisible)
-  const showIndexLegend = visibleRasterLayers.some(
-    (l) => INDEX_LAYER_PATTERN.test(l.slug) || INDEX_LAYER_PATTERN.test(l.name)
-  )
-  const readyRasterCount = rasterLayers.filter((l) => !tileErrorSlugs.has(l.slug)).length
-  const failedVisibleLayers = allLayers.filter(
-    (l) => tileErrorSlugs.has(l.slug) && isLayerVisible(l)
-  )
-
-  const handleToggleLayer = (slug: string) => {
-    // Reset status gagal saat lapisan dinyalakan/dimatikan ulang (seperti KKN-T)
-    setTileErrorSlugs((prev) => {
-      if (!prev.has(slug)) return prev
-      const next = new Set(prev)
-      next.delete(slug)
-      return next
+  const allLayers = useMemo(() => {
+    const combined = [...layers, ...DYNAMIC_BUILTIN_LAYERS]
+    return combined.sort((a, b) => {
+      const ordA = layerState[a.slug]?.order ?? a.displayOrder
+      const ordB = layerState[b.slug]?.order ?? b.displayOrder
+      return ordA - ordB
     })
-    onToggleLayer(slug)
-  }
-  const hasValidToken = Boolean(MAPBOX_TOKEN && MAPBOX_TOKEN.startsWith('pk.') && !MAPBOX_TOKEN.includes('ganti_dengan'))
+  }, [layers, layerState])
 
-  // Init Mapbox GL JS sekali saja (1 instance untuk semua menu peta tematik)
+  const rasterLayers = useMemo(
+    () => allLayers.filter((l) => l.layerType === 'raster_pmtiles'),
+    [allLayers]
+  )
+  const vectorLayers = useMemo(
+    () => allLayers.filter((l) => l.layerType === 'vector_mvt'),
+    [allLayers]
+  )
+
+  const failedVisibleLayers = useMemo(
+    () => allLayers.filter((l) => layerState[l.slug]?.visible && tileErrorSlugs.has(l.slug)),
+    [allLayers, layerState, tileErrorSlugs]
+  )
+
+  const showIndexLegend = useMemo(
+    () =>
+      rasterLayers.some(
+        (l) => layerState[l.slug]?.visible && INDEX_LAYER_PATTERN.test(`${l.slug} ${l.name}`)
+      ),
+    [rasterLayers, layerState]
+  )
+
+  // Indeks pencarian langsung dari seluruh data PostGIS yang aktif
+  const searchCatalog = useMemo<SearchEntry[]>(() => {
+    const items: SearchEntry[] = []
+
+    for (const d of priorityOverview?.items ?? []) {
+      items.push({
+        id: `dusun-${d.adminUnitId}`,
+        title: d.nama,
+        subtitle: `Wilayah Dusun · P${d.kelas}`,
+        layerSlug: 'prioritas-dusun',
+        lng: d.centroidLng,
+        lat: d.centroidLat,
+        props: {
+          nama: d.nama,
+          kelas_prioritas: `Prioritas ${d.kelas}`,
+          skor_prioritas: `${(d.skor * 100).toFixed(1)}`,
+          ...(d.jumlahKk !== null ? { jumlah_kk: d.jumlahKk } : {}),
+        },
+      })
+    }
+
+    for (const w of waterSources) {
+      items.push({
+        id: `ws-${w.id}`,
+        title: w.nama,
+        subtitle: `${JENIS_SUMBER_AIR_LABEL[w.jenis]} · ${w.dusunNama ?? 'Kemitir'}`,
+        layerSlug: 'sumber-air',
+        lng: w.lng,
+        lat: w.lat,
+        props: {
+          nama: w.nama,
+          jenis: JENIS_SUMBER_AIR_LABEL[w.jenis],
+          ...(w.kondisiTerkini ? { kondisi_terkini: w.kondisiTerkini } : {}),
+          ...(w.debit !== null ? { debit: w.debit } : {}),
+        },
+      })
+    }
+
+    for (const p of participatoryItems) {
+      items.push({
+        id: `part-${p.id}`,
+        title: p.categoryNama,
+        subtitle: `${p.dusunNama ?? 'Kemitir'} · ${p.geometryType}`,
+        layerSlug: 'partisipatif',
+        lng: p.centroidLng,
+        lat: p.centroidLat,
+        props: {
+          kategori: p.categoryNama,
+          ...(p.dampak ? { dampak: p.dampak } : {}),
+          keterangan: p.keterangan,
+        },
+      })
+    }
+
+    for (const r of reports.slice(0, 20)) {
+      items.push({
+        id: `rep-${r.id}`,
+        title: JENIS_KONDISI_LABEL[r.jenisKondisi],
+        subtitle: r.keterangan || 'Laporan warga terverifikasi',
+        layerSlug: 'laporan',
+        lng: r.lng,
+        lat: r.lat,
+        props: {
+          jenis_kondisi: JENIS_KONDISI_LABEL[r.jenisKondisi],
+          severity: r.severity,
+          ...(r.keterangan ? { keterangan: r.keterangan } : {}),
+        },
+      })
+    }
+
+    for (const l of layers) {
+      items.push({
+        id: `lyr-${l.id}`,
+        title: l.name,
+        subtitle: `Layer Peta · ${l.featureCount} fitur`,
+        layerSlug: l.slug,
+        lng: (l.bbox[0] + l.bbox[2]) / 2,
+        lat: (l.bbox[1] + l.bbox[3]) / 2,
+        props: {
+          nama: l.name,
+          type: l.geometryType ?? 'Vektor',
+        },
+      })
+    }
+
+    return items
+  }, [priorityOverview, waterSources, participatoryItems, reports, layers])
+
+  const filteredSearch = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return searchCatalog.slice(0, 6)
+    return searchCatalog
+      .filter((it) => `${it.title} ${it.subtitle}`.toLowerCase().includes(q))
+      .slice(0, 8)
+  }, [searchCatalog, searchQuery])
+
+  // Dialog native untuk Uji Akurasi BIG
+  useEffect(() => {
+    const dlg = accuracyDialogRef.current
+    if (!dlg) return
+    if (accuracyOpen && !dlg.open) dlg.showModal()
+    else if (!accuracyOpen && dlg.open) dlg.close()
+  }, [accuracyOpen])
+
+  useEffect(() => {
+    const dlg = accuracyDialogRef.current
+    if (!dlg || 'closedBy' in HTMLDialogElement.prototype) return
+    let pressedOutside = false
+    const isOutside = (e: PointerEvent) => {
+      const r = dlg.getBoundingClientRect()
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+    }
+    const onDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e)
+    }
+    const onUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e)) dlg.close()
+    }
+    dlg.addEventListener('pointerdown', onDown)
+    dlg.addEventListener('pointerup', onUp)
+    return () => {
+      dlg.removeEventListener('pointerdown', onDown)
+      dlg.removeEventListener('pointerup', onUp)
+    }
+  }, [])
+
+  // Tutup panel mengambang dengan tombol Escape atau klik luar kotak pencarian
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (searchOpen) setSearchOpen(false)
+        else if (inspected) setInspected(null)
+        else if (drawerOpen) setDrawerOpen(false)
+        else if (legendOpen) setLegendOpen(false)
+      }
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setSearchOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [drawerOpen, inspected, legendOpen, searchOpen])
+
+  const hasValidToken = Boolean(
+    MAPBOX_TOKEN && MAPBOX_TOKEN.startsWith('pk.') && !MAPBOX_TOKEN.includes('ganti_dengan')
+  )
+
   useEffect(() => {
     if (!containerRef.current || !hasValidToken || mapRef.current) return
 
@@ -299,14 +687,12 @@ export function MapWorkspace({
       antialias: true,
     })
 
-    map.addControl(new mapboxgl.NavigationControl({ visualizePitch: true }), 'bottom-left')
-    map.addControl(new mapboxgl.ScaleControl({ unit: 'metric' }), 'bottom-left')
+    map.addControl(new mapboxgl.ScaleControl({ unit: 'metric' }), 'bottom-right')
 
     map.on('style.load', () => {
       setStyleReady(true)
     })
 
-    // Tandai lapisan yang tile-nya gagal dimuat (404/5xx/CORS); 204 tile kosong tidak dihitung error
     map.on('error', (e) => {
       const sourceId = (e as unknown as { sourceId?: unknown }).sourceId
       if (typeof sourceId !== 'string') return
@@ -316,10 +702,11 @@ export function MapWorkspace({
     })
 
     map.on('click', (e) => {
-      const clickableIds = map
-        .getStyle()
-        ?.layers?.map((l) => l.id)
-        .filter((id) => id.startsWith('lyr-') && !id.startsWith('lyr-raster-')) ?? []
+      const clickableIds =
+        map
+          .getStyle()
+          ?.layers?.map((l) => l.id)
+          .filter((id) => id.startsWith('lyr-') && !id.startsWith('lyr-raster-')) ?? []
       if (clickableIds.length === 0) return
 
       const hits = map.queryRenderedFeatures(e.point, { layers: clickableIds })
@@ -332,8 +719,9 @@ export function MapWorkspace({
         layer?: { id?: string }
         properties?: Record<string, unknown> | null
       }
+      setDrawerOpen(false)
       setInspected({
-        layerName: top.sourceLayer || top.layer?.id || 'Fitur Spasial',
+        layerName: top.sourceLayer || top.layer?.id || 'Objek Spasial',
         props: top.properties ?? {},
         lngLat: [Number(e.lngLat.lng.toFixed(5)), Number(e.lngLat.lat.toFixed(5))],
       })
@@ -348,13 +736,10 @@ export function MapWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasValidToken])
 
-  // Sinkronisasi 3D Terrain (Opsi A / AWS Terrarium / Opsi B Local DTM) saat style siap atau toggle 3D berubah
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleReady) return
 
-    // Jika style satelit Mapbox dipakai pada akun "Usage limited" (mapbox.satellite kena 429 Limit -1),
-    // pasang citra satelit Esri World Imagery tepat di bawah jalan/label & di bawah orthofoto drone
     const activeBm = mapConfig.basemaps.find((b) => b.id === basemapId) ?? mapConfig.basemaps[0]
     const isSatStyle = Boolean(
       activeBm?.id.includes('satellite') || activeBm?.styleUrl?.includes('satellite')
@@ -367,7 +752,7 @@ export function MapWorkspace({
         ],
         tileSize: 256,
         maxzoom: 18,
-        attribution: 'Tiles © Esri',
+        attribution: 'Tiles (c) Esri',
       })
       const styleLayers = map.getStyle()?.layers ?? []
       const firstOverlayOrRoadId = styleLayers.find(
@@ -378,189 +763,210 @@ export function MapWorkspace({
           id: 'lyr-sat-fallback',
           type: 'raster',
           source: 'kemitir-sat-fallback',
+          paint: { 'raster-opacity': 1 },
         },
         firstOverlayOrRoadId
       )
     }
 
-    const templateUrl =
-      mapConfig.terrain.mode === 'pmtiles_dtm'
-        ? mapConfig.terrain.tileUrlTemplate
-        : mapConfig.terrain.url?.includes('{z}')
-          ? mapConfig.terrain.url
-          : null
-    const hasDemSource = Boolean(templateUrl || mapConfig.terrain.url)
+    const demSourceId = 'kemitir-dem'
+    const terrainCfg = mapConfig.terrain
 
-    if (is3D && mapConfig.terrain.enabled && hasDemSource) {
-      if (!map.getSource('kemitir-dem')) {
-        if (templateUrl) {
-          map.addSource('kemitir-dem', {
+    if (is3D && terrainCfg.mode !== 'off') {
+      const hasTiles = Boolean(terrainCfg.tileUrlTemplate)
+      const hasUrl = Boolean(terrainCfg.url)
+
+      if (!map.getSource(demSourceId) && (hasTiles || hasUrl)) {
+        if (hasTiles && terrainCfg.tileUrlTemplate) {
+          map.addSource(demSourceId, {
             type: 'raster-dem',
-            tiles: [resolveApiOrFullUrl(templateUrl)],
-            encoding: mapConfig.terrain.encoding,
-            tileSize: mapConfig.terrain.tileSize || 256,
-            maxzoom: 15,
-            ...(mapConfig.terrain.mode === 'pmtiles_dtm'
-              ? { bounds: [110.25, -7.25, 110.32, -7.2] as [number, number, number, number] }
-              : {}),
-          })
-        } else if (mapConfig.terrain.url) {
-          map.addSource('kemitir-dem', {
-            type: 'raster-dem',
-            url: mapConfig.terrain.url,
-            tileSize: mapConfig.terrain.tileSize,
+            tiles: [resolveApiOrFullUrl(terrainCfg.tileUrlTemplate)],
+            tileSize: terrainCfg.tileSize || 256,
+            encoding: terrainCfg.encoding,
             maxzoom: 14,
+          })
+        } else if (terrainCfg.url) {
+          map.addSource(demSourceId, {
+            type: 'raster-dem',
+            url: terrainCfg.url,
+            tileSize: terrainCfg.tileSize || 512,
           })
         }
       }
-      map.setTerrain({ source: 'kemitir-dem', exaggeration: mapConfig.terrain.exaggeration })
+
+      if (map.getSource(demSourceId)) {
+        map.setTerrain({ source: demSourceId, exaggeration: terrainCfg.exaggeration })
+      }
       if (map.getPitch() < 20) {
         map.easeTo({ pitch: mapConfig.camera.pitch || 45, duration: 500 })
       }
     } else {
       map.setTerrain(null)
-      if (map.getPitch() > 0) {
-        map.easeTo({ pitch: 0, duration: 400 })
+      map.easeTo({ pitch: 0, duration: 400 })
+    }
+
+    if (mapConfig.orthophoto.enabled && mapConfig.orthophoto.tileUrlTemplate) {
+      const orthoSource = 'kemitir-orthophoto'
+      if (!map.getSource(orthoSource)) {
+        map.addSource(orthoSource, {
+          type: 'raster',
+          tiles: [resolveApiOrFullUrl(mapConfig.orthophoto.tileUrlTemplate)],
+          tileSize: 256,
+          maxzoom: 20,
+        })
+        const firstVec = map.getStyle()?.layers?.find((l) => l.id.startsWith('lyr-'))?.id
+        map.addLayer(
+          {
+            id: 'lyr-orthophoto',
+            type: 'raster',
+            source: orthoSource,
+            paint: { 'raster-opacity': mapConfig.orthophoto.opacity },
+          },
+          firstVec
+        )
       }
     }
-  }, [styleReady, is3D, mapConfig, basemapId])
+  }, [styleReady, is3D, basemapId, mapConfig])
 
-  // Sinkronisasi multi-layer Raster PMTiles (Opsi B) & MVT PostGIS (visibility & opacity)
+  // Sinkronisasi seluruh layer multi-overlay & Z-Order
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleReady) return
 
-    // Pasang raster terlebih dahulu agar selalu berada di bawah layer vektor
-    const sorted = [...allLayers].sort((a, b) =>
-      a.layerType === b.layerType ? 0 : a.layerType === 'raster_pmtiles' ? -1 : 1
-    )
-
-    for (const layer of sorted) {
-      const st = layerState[layer.slug] ?? { visible: true, opacity: layer.defaultOpacity }
-      const vis = st.visible ? 'visible' : 'none'
-
+    for (const layer of allLayers) {
+      const st = layerState[layer.slug] ?? {
+        visible: false,
+        opacity: layer.defaultOpacity,
+        order: layer.displayOrder,
+      }
       if (layer.layerType === 'raster_pmtiles') {
         attachRasterLayer(map, layer, st)
         const rasterId = `lyr-raster-${layer.slug}`
         if (map.getLayer(rasterId)) {
-          map.setLayoutProperty(rasterId, 'visibility', vis)
+          map.setLayoutProperty(rasterId, 'visibility', st.visible ? 'visible' : 'none')
           map.setPaintProperty(rasterId, 'raster-opacity', st.opacity)
         }
-        continue
-      }
+      } else {
+        attachMvtLayer(map, layer, st)
+        const vis = st.visible ? 'visible' : 'none'
+        const fillId = `lyr-${layer.slug}-fill`
+        const outlineId = `lyr-${layer.slug}-outline`
+        const lineId = `lyr-${layer.slug}-line`
+        const ptId = `lyr-${layer.slug}-pt`
 
-      attachMvtLayer(map, layer, st)
-
-      const fillId = `lyr-${layer.slug}-fill`
-      const outlineId = `lyr-${layer.slug}-outline`
-      const lineId = `lyr-${layer.slug}-line`
-      const ptId = `lyr-${layer.slug}-pt`
-
-      if (map.getLayer(fillId)) {
-        map.setLayoutProperty(fillId, 'visibility', vis)
-        map.setPaintProperty(fillId, 'fill-opacity', st.opacity * 0.55)
-      }
-      if (map.getLayer(outlineId)) {
-        map.setLayoutProperty(outlineId, 'visibility', vis)
-        map.setPaintProperty(outlineId, 'line-opacity', Math.min(1, st.opacity + 0.15))
-      }
-      if (map.getLayer(lineId)) {
-        map.setLayoutProperty(lineId, 'visibility', vis)
-        map.setPaintProperty(lineId, 'line-opacity', st.opacity)
-      }
-      if (map.getLayer(ptId)) {
-        map.setLayoutProperty(ptId, 'visibility', vis)
-        map.setPaintProperty(ptId, 'circle-opacity', st.opacity)
+        if (map.getLayer(fillId)) {
+          map.setLayoutProperty(fillId, 'visibility', vis)
+          map.setPaintProperty(fillId, 'fill-opacity', st.opacity * 0.48)
+        }
+        if (map.getLayer(outlineId)) {
+          map.setLayoutProperty(outlineId, 'visibility', vis)
+          map.setPaintProperty(outlineId, 'line-opacity', Math.min(1, st.opacity + 0.2))
+        }
+        if (map.getLayer(lineId)) {
+          map.setLayoutProperty(lineId, 'visibility', vis)
+          map.setPaintProperty(lineId, 'line-opacity', st.opacity)
+        }
+        if (map.getLayer(ptId)) {
+          map.setLayoutProperty(ptId, 'visibility', vis)
+          map.setPaintProperty(ptId, 'circle-opacity', st.opacity)
+        }
       }
     }
 
-    // Jika Admin mengaktifkan orthofoto langsung via map_settings (dan belum ada di spatial_layers)
-    const hasOrthoInLayers = allLayers.some(
-      (l) => l.layerType === 'raster_pmtiles' && l.slug.includes('orthofoto')
-    )
-    if (!hasOrthoInLayers && mapConfig.orthophoto.enabled && mapConfig.orthophoto.tileUrlTemplate) {
-      const orthoPseudo: SpatialLayer = {
-        ...OBSERVATIONS_PSEUDO_LAYER,
-        id: 'builtin-orthophoto',
-        slug: '__orthophoto',
-        name: 'Orthofoto Drone Desa Kemitir',
-        layerType: 'raster_pmtiles',
-        geometryType: 'Raster',
-        tileUrlTemplate: null,
-        rasterTileUrlTemplate: mapConfig.orthophoto.tileUrlTemplate,
-        minZoom: 12,
-        maxZoom: 18,
+    for (const layer of allLayers) {
+      for (const suffix of ['fill', 'outline', 'line', 'pt']) {
+        const lid = `lyr-${layer.slug}-${suffix}`
+        if (map.getLayer(lid)) map.moveLayer(lid)
       }
-      attachRasterLayer(map, orthoPseudo, {
-        visible: true,
-        opacity: mapConfig.orthophoto.opacity,
-      })
     }
-  }, [styleReady, allLayers, layerState, mapConfig])
+  }, [styleReady, allLayers, layerState])
 
-  // Fly to coordinate jika diklik dari daftar Laporan Masyarakat
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !focusCoord) return
-    map.flyTo({
+    if (!focusCoord || !mapRef.current) return
+    mapRef.current.flyTo({
       center: [focusCoord.lng, focusCoord.lat],
-      zoom: focusCoord.zoom ?? 16,
+      zoom: focusCoord.zoom ?? 15.5,
       pitch: is3D ? 50 : 0,
-      duration: 900,
+      duration: 850,
     })
   }, [focusCoord, is3D])
 
   const handleBasemapSwitch = (nextId: string) => {
-    const target = mapConfig.basemaps.find((b) => b.id === nextId)
-    if (!target?.styleUrl || !mapRef.current) return
     setBasemapId(nextId)
+    const bm = mapConfig.basemaps.find((b) => b.id === nextId)
+    if (!bm?.styleUrl || !mapRef.current) return
     setStyleReady(false)
-    setTileErrorSlugs(new Set())
-    mapRef.current.setStyle(target.styleUrl)
+    mapRef.current.setStyle(bm.styleUrl)
   }
 
-  // "Kembali ke area peta": fokus ke cakupan lapisan raster yang tampil, atau ke kamera default desa
   const handleRecenter = () => {
     const map = mapRef.current
     if (!map) return
-
-    if (visibleRasterLayers.length > 0) {
-      const [west, south, east, north] = visibleRasterLayers.reduce<[number, number, number, number]>(
-        (acc, l) => [
-          Math.min(acc[0], l.bbox[0]),
-          Math.min(acc[1], l.bbox[1]),
-          Math.max(acc[2], l.bbox[2]),
-          Math.max(acc[3], l.bbox[3]),
-        ],
-        [Infinity, Infinity, -Infinity, -Infinity]
-      )
-      const minZoom = Math.max(...visibleRasterLayers.map((l) => l.minZoom))
-      const maxZoom = Math.max(...visibleRasterLayers.map((l) => l.maxZoom))
-      const camera = map.cameraForBounds(
-        [
-          [west, south],
-          [east, north],
-        ],
-        { padding: 48 }
-      )
-      if (camera?.center !== undefined && typeof camera.zoom === 'number') {
-        map.easeTo({
-          center: camera.center,
-          zoom: Math.min(maxZoom, Math.max(minZoom, camera.zoom)),
-          duration: 700,
-        })
-        return
-      }
-    }
-
-    map.easeTo({
+    map.flyTo({
       center: mapConfig.camera.center,
       zoom: mapConfig.camera.zoom,
-      bearing: mapConfig.camera.bearing,
       pitch: is3D ? mapConfig.camera.pitch : 0,
-      duration: 700,
+      bearing: mapConfig.camera.bearing,
+      duration: 800,
     })
   }
+
+  const handleLocateMe = () => {
+    if (!navigator.geolocation) {
+      setGpsStatus('Perangkat tidak mendukung GPS otomatis.')
+      window.setTimeout(() => setGpsStatus(null), 3500)
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsStatus(null)
+        mapRef.current?.flyTo({
+          center: [pos.coords.longitude, pos.coords.latitude],
+          zoom: 16,
+          duration: 850,
+        })
+      },
+      () => {
+        setGpsStatus('Izin lokasi GPS belum diaktifkan di peramban.')
+        window.setTimeout(() => setGpsStatus(null), 3500)
+      },
+      { enableHighAccuracy: true }
+    )
+  }
+
+  const handleSelectSearch = (item: SearchEntry) => {
+    onEnsureLayerVisible(item.layerSlug)
+    onFlyTo(item.lng, item.lat, 16)
+    setInspected({
+      layerName: item.title,
+      props: item.props,
+      lngLat: [Number(item.lng.toFixed(5)), Number(item.lat.toFixed(5))],
+    })
+    setSearchOpen(false)
+    setDrawerOpen(false)
+  }
+
+  const handleCopyCoord = (coords: [number, number]) => {
+    void navigator.clipboard.writeText(`${coords[1]}, ${coords[0]}`)
+    setCopiedCoord(true)
+    window.setTimeout(() => setCopiedCoord(false), 2000)
+  }
+
+  const handleToggle = (slug: string) => {
+    if (!layerState[slug]?.visible) {
+      setTileErrorSlugs((prev) => {
+        if (!prev.has(slug)) return prev
+        const next = new Set(prev)
+        next.delete(slug)
+        return next
+      })
+    }
+    onToggleLayer(slug)
+  }
+
+  const activeVectorSlugs = new Set(
+    allLayers.filter((l) => layerState[l.slug]?.visible).map((l) => l.slug)
+  )
 
   if (!hasValidToken) {
     return (
@@ -568,233 +974,422 @@ export function MapWorkspace({
         <div className="token-empty-box">
           <h2>Token Mapbox Belum Dikonfigurasi</h2>
           <p>
-            Buka file <code>webgiskemitir/.env</code> lalu isi <code>VITE_MAPBOX_ACCESS_TOKEN</code>{' '}
-            dengan Public Token (<code>pk.eyJ1...</code>) dari dashboard Mapbox Anda, lalu restart{' '}
-            <code>bun run dev</code>.
-          </p>
-          <p className="muted-line">
-            Backend aktif: <code>{API_BASE}</code> · Terrain default:{' '}
-            <code>{mapConfig.terrain.url}</code>
+            Isi <code>VITE_MAPBOX_ACCESS_TOKEN</code> di <code>apps/web/.env</code> dengan Public
+            Token (<code>pk.eyJ1...</code>), lalu jalankan ulang server pengembangan.
           </p>
         </div>
       </div>
     )
   }
 
+  const quickChips: { id: string; label: string; active: boolean; onClick: () => void }[] = [
+    {
+      id: 'combo',
+      label: '4 Layer Utama',
+      active: activePresetSlug === 'combo-4-layer',
+      onClick: onActivateComboOverlay,
+    },
+    {
+      id: 'batas',
+      label: 'Batas Dusun',
+      active: Boolean(layerState['batas-dusun-kemitir']?.visible),
+      onClick: () => handleToggle('batas-dusun-kemitir'),
+    },
+    {
+      id: 'air',
+      label: 'Sumber Air',
+      active: Boolean(layerState['sumber-air']?.visible),
+      onClick: () => handleToggle('sumber-air'),
+    },
+    {
+      id: 'partisipatif',
+      label: 'Partisipatif',
+      active: Boolean(layerState.partisipatif?.visible),
+      onClick: () => handleToggle('partisipatif'),
+    },
+    {
+      id: 'prioritas',
+      label: 'Prioritas',
+      active: Boolean(layerState['prioritas-dusun']?.visible),
+      onClick: () => handleToggle('prioritas-dusun'),
+    },
+    {
+      id: 'laporan',
+      label: 'Laporan',
+      active: Boolean(layerState.laporan?.visible),
+      onClick: () => handleToggle('laporan'),
+    },
+  ]
+
   return (
     <div className="map-stage">
-      <div ref={containerRef} className="map-canvas" />
+      <div
+        ref={containerRef}
+        className="map-canvas"
+        role="region"
+        aria-label={`Peta interaktif ${MAP_MENU_META[menuId].judul}`}
+      />
 
-      {/* Top Left Contextual Toolbar */}
-      <div className="map-topbar">
-        <div className="map-crumb">
-          <span className="map-crumb-title">{menuTitle}</span>
-          <span className="map-crumb-meta">
-            {is3D ? '3D Terrain' : '2D'} · {allLayers.filter((l) => layerState[l.slug]?.visible).length}/
-            {allLayers.length} layer aktif
-          </span>
+      {/* Judul halaman tersembunyi secara visual bagi pembaca layar (R-39: 1 h1 per layar) */}
+      <h1 className="sr-only">{MAP_MENU_META[menuId].judul}</h1>
+
+      {/* Bilah Kiri Atas: Pencarian Langsung, Chip Layer Cepat, & Kartu Data Kontekstual */}
+      <div className="map-float-left">
+        <div ref={searchWrapRef} className="map-search-wrap">
+          <div className="map-search-box">
+            <Search size={16} aria-hidden="true" className="map-search-icon" />
+            <input
+              type="search"
+              aria-label="Cari lokasi di peta Desa Kemitir"
+              placeholder="Cari dusun, sumber air, laporan..."
+              value={searchQuery}
+              onFocus={() => setSearchOpen(true)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                setSearchOpen(true)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && filteredSearch.length > 0) {
+                  handleSelectSearch(filteredSearch[0]!)
+                }
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                aria-label="Hapus pencarian"
+                onClick={() => {
+                  setSearchQuery('')
+                  setSearchOpen(false)
+                }}
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          {searchOpen && (
+            <div className="map-search-dropdown" role="listbox" aria-label="Hasil pencarian peta">
+              {filteredSearch.length === 0 ? (
+                <div className="search-empty">Tidak ditemukan untuk "{searchQuery}".</div>
+              ) : (
+                filteredSearch.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="search-result-btn"
+                    onClick={() => handleSelectSearch(item)}
+                  >
+                    <MapPin size={15} aria-hidden="true" />
+                    <div>
+                      <strong>{item.title}</strong>
+                      <span>{item.subtitle}</span>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="map-controls-inline">
+        <div className="map-chip-strip" role="group" aria-label="Pintasan layer peta">
+          {!contextOpen && (
+            <button
+              type="button"
+              className="map-chip map-chip-menu"
+              onClick={() => setContextOpen(true)}
+            >
+              <PanelLeftOpen size={14} aria-hidden="true" />
+              <span>{MAP_MENU_META[menuId].judul}</span>
+            </button>
+          )}
+          {quickChips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              aria-pressed={chip.active}
+              className={`map-chip ${chip.active ? 'map-chip-active' : ''}`}
+              onClick={chip.onClick}
+            >
+              <span>{chip.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {contextOpen && (
+          <MapContextPanel
+            menuId={menuId}
+            layers={layers}
+            waterSources={waterSources}
+            accessibility={accessibility}
+            participatoryCategories={participatoryCategories}
+            participatoryItems={participatoryItems}
+            concordancePerDusun={concordancePerDusun}
+            priorityOverview={priorityOverview}
+            user={user}
+            onFlyTo={onFlyTo}
+            onOpenAccuracyModal={() => setAccuracyOpen(true)}
+            onOpenMenu={onOpenMenu}
+            onPriorityUpdated={onPriorityUpdated}
+            onClose={() => setContextOpen(false)}
+          />
+        )}
+      </div>
+
+      {/* Bilah Kanan Atas: Tombol Lapisan & Kontrol Navigasi Peta */}
+      <div className="map-float-right">
+        <button
+          type="button"
+          className={`map-fab-layers ${drawerOpen ? 'map-fab-layers-active' : ''}`}
+          aria-expanded={drawerOpen}
+          onClick={() => {
+            setDrawerOpen((v) => !v)
+            setInspected(null)
+          }}
+        >
+          <Layers size={17} aria-hidden="true" />
+          <span>Lapisan</span>
+          <span className="layer-count-pill mono-num">{activeVectorSlugs.size}</span>
+        </button>
+
+        <div
+          className={`map-tool-stack ${drawerOpen || inspected ? 'hide-on-phone' : ''}`}
+          role="group"
+          aria-label="Alat navigasi peta"
+        >
           <button
             type="button"
-            className="ctrl-btn"
+            className="map-tool-btn"
             onClick={handleRecenter}
-            title="Kembali ke cakupan lapisan atau area Desa Kemitir"
+            title="Pusatkan ke Desa Kemitir"
+            aria-label="Pusatkan ke Desa Kemitir"
           >
-            <Crosshair size={14} />
-            <span>Kembali ke area peta</span>
+            <Crosshair size={18} aria-hidden="true" />
           </button>
 
           <button
             type="button"
-            className={`ctrl-btn ${is3D ? 'ctrl-btn-active' : ''}`}
+            className={`map-tool-btn ${is3D ? 'map-tool-btn-active' : ''}`}
+            aria-pressed={is3D}
             onClick={() => setIs3D((v) => !v)}
-            title="Aktifkan/Matikan 3D Terrain"
+            title="Ubah tampilan 3D atau 2D"
+            aria-label="Ubah tampilan 3D atau 2D"
           >
-            <Mountain size={14} />
-            <span>{is3D ? '3D Aktif' : '2D'}</span>
+            <Mountain size={18} aria-hidden="true" />
           </button>
-
-          <select
-            aria-label="Pilih Peta Latar"
-            className="ctrl-select"
-            value={basemapId}
-            onChange={(e) => handleBasemapSwitch(e.target.value)}
-          >
-            {mapConfig.basemaps.map((bm) => (
-              <option key={bm.id} value={bm.id}>
-                {bm.name}
-              </option>
-            ))}
-          </select>
 
           <button
             type="button"
-            className={`ctrl-btn ${drawerOpen ? 'ctrl-btn-active' : ''}`}
-            onClick={() => setDrawerOpen((v) => !v)}
+            className="map-tool-btn"
+            onClick={handleLocateMe}
+            title="Lokasi GPS Saya"
+            aria-label="Lokasi GPS Saya"
           >
-            <Layers size={14} />
-            <span>Layer</span>
+            <LocateFixed size={18} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="map-tool-btn"
+            onClick={() => setAccuracyOpen(true)}
+            title="Uji Akurasi Peta Dasar (Perka BIG)"
+            aria-label="Uji Akurasi Peta Dasar"
+          >
+            <ShieldCheck size={18} aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      {/* Status tile lapisan yang gagal dimuat */}
-      {failedVisibleLayers.length > 0 && (
+      {(failedVisibleLayers.length > 0 || gpsStatus) && (
         <p className="map-status" role="status">
-          Sebagian tile lapisan tidak tersedia ({failedVisibleLayers.map((l) => l.name).join(', ')}).
-          Periksa kelengkapan tile atau cakupan raster.
+          {gpsStatus ??
+            `Sebagian ubin peta belum tersedia (${failedVisibleLayers.map((l) => l.name).join(', ')}).`}
         </p>
       )}
 
-      {/* Right Multi-Layer Overlay Drawer */}
+      {/* Panel Lapisan Multi-Overlay Mengambang */}
       {drawerOpen && (
-        <aside className="layer-drawer">
+        <aside className="layer-drawer" aria-label="Pengatur lapisan peta">
           <div className="drawer-header">
-            <div className="drawer-title">
-              <SlidersHorizontal size={14} />
-              <span>Kontrol Multi-Layer</span>
-            </div>
+            <strong>Lapisan Peta</strong>
             <button
               type="button"
-              className="icon-btn"
+              className="icon-btn icon-btn-ghost"
               onClick={() => setDrawerOpen(false)}
-              aria-label="Tutup panel layer"
+              aria-label="Tutup panel lapisan"
             >
-              <X size={15} />
+              <X size={17} aria-hidden="true" />
             </button>
-          </div>
-
-          <div className="drawer-section">
-            <div className="section-label">Preset Overlay Cepat</div>
-            <div className="preset-list">
-              {mapConfig.overlayPresets.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`preset-btn ${activePresetSlug === p.slug ? 'preset-btn-active' : ''}`}
-                  onClick={() => onApplyPreset(p.slug)}
-                  title={p.description}
-                >
-                  {p.name}
-                </button>
-              ))}
-            </div>
           </div>
 
           <div className="drawer-scroll">
             <div className="drawer-section">
-              <div className="section-label">Lapisan Raster Geodesi (PMTiles)</div>
-              {rasterLayers.length === 0 ? (
-                <p className="layer-hint">
-                  Belum ada lapisan raster Geodesi terdaftar. Daftarkan file <code>.pmtiles</code>{' '}
-                  lewat menu Admin.
-                </p>
-              ) : (
-                <>
-                  <p className="layer-hint">Pilih lapisan raster di atas peta dasar.</p>
-                  <div className="raster-card-list">
-                    {rasterLayers.map((layer) => {
-                      const st = layerState[layer.slug] ?? {
-                        visible: true,
-                        opacity: layer.defaultOpacity,
-                      }
-                      const failed = tileErrorSlugs.has(layer.slug)
-                      return (
-                        <div key={layer.slug}>
-                          <label className="raster-card">
-                            <input
-                              type="checkbox"
-                              checked={st.visible}
-                              onChange={() => handleToggleLayer(layer.slug)}
-                            />
-                            <span>
-                              {layer.name}
-                              <small>
-                                {layer.layerCode ? `${layer.layerCode} · ` : ''}
-                                {`z${layer.minZoom}–z${layer.maxZoom}`}
-                              </small>
-                            </span>
-                            <span className={`availability ${failed ? 'failed' : 'ready'}`}>
-                              {failed ? 'Tile gagal' : 'Siap'}
-                            </span>
-                          </label>
-                          {st.visible && (
-                            <div className="raster-card-opacity">
-                              <label className="opacity-head" htmlFor={`opacity-${layer.slug}`}>
-                                <span>Opasitas</span>
-                                <output className="mono-num" htmlFor={`opacity-${layer.slug}`}>
-                                  {Math.round(st.opacity * 100)}%
-                                </output>
-                              </label>
-                              <input
-                                id={`opacity-${layer.slug}`}
-                                type="range"
-                                min={0}
-                                max={100}
-                                value={Math.round(st.opacity * 100)}
-                                onChange={(e) =>
-                                  onOpacityChange(layer.slug, Number(e.target.value) / 100)
-                                }
-                              />
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                </>
-              )}
-
-              {showIndexLegend && (
-                <div className="index-legend">
-                  <p className="eyebrow">Skala indeks</p>
-                  <div className="color-scale" aria-hidden="true" />
-                  <div className="scale-values">
-                    <span>−1</span>
-                    <span>0</span>
-                    <span>+1</span>
-                  </div>
-                  <p className="layer-hint">
-                    Nilai indeks vegetasi, bukan kelas risiko kekeringan.
-                  </p>
-                </div>
-              )}
-
-              {rasterLayers.length > 0 && (
-                <p className="layer-status" role="status">
-                  {readyRasterCount} dari {rasterLayers.length} lapisan raster siap ditampilkan.
-                </p>
-              )}
+              <div className="section-label">Peta Dasar</div>
+              <div className="basemap-grid" role="group" aria-label="Pilihan peta dasar">
+                {mapConfig.basemaps.map((bm) => (
+                  <button
+                    key={bm.id}
+                    type="button"
+                    aria-pressed={basemapId === bm.id}
+                    className={`basemap-card ${basemapId === bm.id ? 'basemap-card-active' : ''}`}
+                    onClick={() => handleBasemapSwitch(bm.id)}
+                  >
+                    <strong>{bm.name}</strong>
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="drawer-section">
-              <div className="section-label">Layer Vektor (PostGIS MVT)</div>
-              {vectorLayers.map((layer) => {
-                const st = layerState[layer.slug] ?? { visible: true, opacity: layer.defaultOpacity }
+              <div className="section-label">Kombinasi Cepat</div>
+              <div className="preset-list">
+                <button
+                  type="button"
+                  className={`preset-btn ${activePresetSlug === 'combo-4-layer' ? 'preset-btn-active' : ''}`}
+                  onClick={onActivateComboOverlay}
+                >
+                  Ancaman + Keterpaparan + Air + Partisipatif
+                </button>
+                {mapConfig.overlayPresets.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`preset-btn ${activePresetSlug === p.slug ? 'preset-btn-active' : ''}`}
+                    onClick={() => onApplyPreset(p.slug)}
+                  >
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {rasterLayers.length > 0 && (
+              <div className="drawer-section">
+                <div className="section-label">Citra & Indeks Raster</div>
+                {rasterLayers.map((layer) => {
+                  const st = layerState[layer.slug] ?? {
+                    visible: false,
+                    opacity: layer.defaultOpacity,
+                    order: layer.displayOrder,
+                  }
+                  return (
+                    <div key={layer.slug} className="layer-row">
+                      <div className="layer-row-head">
+                        <span id={`lbl-r-${layer.slug}`} className="layer-name">
+                          {layer.name}
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={st.visible}
+                          aria-labelledby={`lbl-r-${layer.slug}`}
+                          className={`switch-btn ${st.visible ? 'switch-btn-on' : ''}`}
+                          onClick={() => handleToggle(layer.slug)}
+                        >
+                          <span className="switch-thumb" />
+                        </button>
+                      </div>
+                      {st.visible && (
+                        <div className="layer-opacity">
+                          <label htmlFor={`op-r-${layer.slug}`}>Transparansi</label>
+                          <input
+                            id={`op-r-${layer.slug}`}
+                            type="range"
+                            min={10}
+                            max={100}
+                            value={Math.round(st.opacity * 100)}
+                            onChange={(e) =>
+                              onOpacityChange(layer.slug, Number(e.target.value) / 100)
+                            }
+                          />
+                          <span className="mono-num">{Math.round(st.opacity * 100)}%</span>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+
+                {showIndexLegend && (
+                  <div className="index-legend">
+                    <span className="section-label">Indeks Vegetasi</span>
+                    <div className="color-scale" aria-hidden="true" />
+                    <div className="scale-values">
+                      <span>-1 Kering</span>
+                      <span>0</span>
+                      <span>+1 Rapat</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="drawer-section">
+              <div className="section-label">Data Tematik & Partisipatif</div>
+              {vectorLayers.map((layer, idx) => {
+                const st = layerState[layer.slug] ?? {
+                  visible: false,
+                  opacity: layer.defaultOpacity,
+                  order: layer.displayOrder,
+                }
                 return (
                   <div key={layer.slug} className="layer-row">
-                    <label className="layer-check">
-                      <input
-                        type="checkbox"
-                        checked={st.visible}
-                        onChange={() => handleToggleLayer(layer.slug)}
-                      />
-                      <span className="layer-name">
-                        {layer.layerCode ? <code className="layer-code">{layer.layerCode}</code> : null}
+                    <div className="layer-row-head">
+                      <span id={`lbl-v-${layer.slug}`} className="layer-name">
                         {layer.name}
                       </span>
-                    </label>
+
+                      <div className="layer-row-actions">
+                        {st.visible && (
+                          <div className="order-btns">
+                            <button
+                              type="button"
+                              className="order-btn"
+                              disabled={idx === vectorLayers.length - 1}
+                              onClick={() => onMoveLayerOrder(layer.slug, 'up')}
+                              aria-label={`Naikkan layer ${layer.name}`}
+                              title="Naikkan urutan"
+                            >
+                              <ArrowUp size={13} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="order-btn"
+                              disabled={idx === 0}
+                              onClick={() => onMoveLayerOrder(layer.slug, 'down')}
+                              aria-label={`Turunkan layer ${layer.name}`}
+                              title="Turunkan urutan"
+                            >
+                              <ArrowDown size={13} aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={st.visible}
+                          aria-labelledby={`lbl-v-${layer.slug}`}
+                          className={`switch-btn ${st.visible ? 'switch-btn-on' : ''}`}
+                          onClick={() => handleToggle(layer.slug)}
+                        >
+                          <span className="switch-thumb" />
+                        </button>
+                      </div>
+                    </div>
+
                     {st.visible && (
                       <div className="layer-opacity">
-                        <span>Opasitas</span>
+                        <label htmlFor={`op-v-${layer.slug}`}>Transparansi</label>
                         <input
+                          id={`op-v-${layer.slug}`}
                           type="range"
-                          min={10}
+                          min={15}
                           max={100}
                           value={Math.round(st.opacity * 100)}
-                          onChange={(e) => onOpacityChange(layer.slug, Number(e.target.value) / 100)}
+                          onChange={(e) =>
+                            onOpacityChange(layer.slug, Number(e.target.value) / 100)
+                          }
                         />
                         <span className="mono-num">{Math.round(st.opacity * 100)}%</span>
                       </div>
@@ -804,9 +1399,93 @@ export function MapWorkspace({
               })}
             </div>
           </div>
+        </aside>
+      )}
 
-          <div className="drawer-section legend-section">
-            <div className="section-label">Legenda Kekeringan</div>
+      {/* Kartu Inspektor Fitur Peta */}
+      {inspected && (
+        <div className="inspect-card" role="region" aria-label="Rincian lokasi terpilih">
+          <div className="inspect-head">
+            <div>
+              <strong>{inspected.layerName}</strong>
+              <span className="muted-line mono-num">
+                {inspected.lngLat[1]}, {inspected.lngLat[0]}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="icon-btn icon-btn-ghost"
+              onClick={() => setInspected(null)}
+              aria-label="Tutup rincian lokasi"
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+
+          <dl className="inspect-dl">
+            {Object.entries(inspected.props)
+              .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+              .slice(0, 8)
+              .map(([k, v]) => (
+                <div key={k} className="inspect-row">
+                  <dt>{INSPECT_KEY_LABELS[k] ?? k.replace(/_/g, ' ')}</dt>
+                  <dd>{String(v)}</dd>
+                </div>
+              ))}
+          </dl>
+
+          <div className="inspect-actions">
+            <a
+              href={`https://www.google.com/maps/dir/?api=1&destination=${inspected.lngLat[1]},${inspected.lngLat[0]}`}
+              target="_blank"
+              rel="noreferrer"
+              className="btn-primary btn-full"
+            >
+              <Navigation size={15} aria-hidden="true" />
+              <span>Rute Google Maps</span>
+            </a>
+
+            <button
+              type="button"
+              className="ctrl-btn btn-full"
+              onClick={() => handleCopyCoord(inspected.lngLat)}
+            >
+              {copiedCoord ? (
+                <Check size={15} aria-hidden="true" />
+              ) : (
+                <Copy size={15} aria-hidden="true" />
+              )}
+              <span>{copiedCoord ? 'Koordinat Tersalin' : 'Salin Koordinat'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Tombol Legenda Kiri Bawah */}
+      <div className={`legend-anchor ${drawerOpen || inspected ? 'hide-on-phone' : ''}`}>
+        <button
+          type="button"
+          className="legend-pill"
+          aria-expanded={legendOpen}
+          onClick={() => setLegendOpen((v) => !v)}
+        >
+          <Info size={15} aria-hidden="true" />
+          <span>Legenda</span>
+        </button>
+
+        {legendOpen && (
+          <div className="legend-popover">
+            <div className="legend-popover-head">
+              <strong>Keterangan Warna</strong>
+              <button
+                type="button"
+                className="search-clear-btn"
+                aria-label="Tutup legenda"
+                onClick={() => setLegendOpen(false)}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
             <div className="legend-grid">
               <div className="legend-item">
                 <i style={{ background: tokens.droughtSeverity.normal }} /> Normal / Rendah
@@ -820,42 +1499,105 @@ export function MapWorkspace({
               <div className="legend-item">
                 <i style={{ background: tokens.droughtSeverity.awas }} /> Awas / Prioritas 1
               </div>
+              <div className="legend-item">
+                <i style={{ background: tokens.waterCondition.baik }} /> Sumber Air Baik
+              </div>
+              <div className="legend-item">
+                <i style={{ background: '#7c3aed' }} /> Partisipatif Warga
+              </div>
             </div>
           </div>
-        </aside>
-      )}
+        )}
+      </div>
 
-      {/* Click-to-Inspect Feature Card */}
-      {inspected && (
-        <div className="inspect-card">
-          <div className="inspect-head">
+      {/* Modal Native <dialog> untuk Metadata Survei Udara & Uji Akurasi BIG */}
+      <dialog
+        ref={accuracyDialogRef}
+        className="article-dialog"
+        aria-labelledby="accuracy-dialog-title"
+        onClose={() => setAccuracyOpen(false)}
+        {...({ closedby: 'any' } as Record<string, unknown>)}
+      >
+        <div className="article-dialog-inner">
+          <div className="article-dialog-head">
             <div>
-              <strong>{inspected.layerName}</strong>
-              <span className="mono-num">
-                {inspected.lngLat[1]}, {inspected.lngLat[0]}
+              <span className="badge badge-ok">{UAV_SURVEY_FACTS.standarUji}</span>
+              <h1 id="accuracy-dialog-title">Ketelitian Peta Dasar & Survei UAV</h1>
+              <span className="muted-line">
+                Laporan Fotogrametri Desa Kemitir ({UAV_SURVEY_FACTS.tanggalLaporan})
               </span>
             </div>
+            <form method="dialog">
+              <button type="submit" className="icon-btn" aria-label="Tutup rincian akurasi" autoFocus>
+                <X size={18} aria-hidden="true" />
+              </button>
+            </form>
+          </div>
+
+          <div className="segmented-bar" role="tablist" aria-label="Kategori metadata peta">
             <button
               type="button"
-              className="icon-btn"
-              onClick={() => setInspected(null)}
-              aria-label="Tutup inspektor"
+              role="tab"
+              aria-selected={accuracyTab === 'big'}
+              className={`seg-btn ${accuracyTab === 'big' ? 'seg-btn-active' : ''}`}
+              onClick={() => setAccuracyTab('big')}
             >
-              <X size={14} />
+              Uji Ketelitian GCP / ICP
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={accuracyTab === 'sensor'}
+              className={`seg-btn ${accuracyTab === 'sensor' ? 'seg-btn-active' : ''}`}
+              onClick={() => setAccuracyTab('sensor')}
+            >
+              Sensor & Model Elevasi
             </button>
           </div>
-          <table className="inspect-table">
-            <tbody>
-              {Object.entries(inspected.props).map(([k, v]) => (
-                <tr key={k}>
-                  <th>{k}</th>
-                  <td>{String(v ?? '—')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+
+          {accuracyTab === 'big' ? (
+            <dl className="kv-compact">
+              <div>
+                <dt>Titik Kontrol Tanah (GCP)</dt>
+                <dd className="mono-num">RMSE Total {UAV_SURVEY_FACTS.akurasiGcp}</dd>
+              </div>
+              <div>
+                <dt>Titik Uji Mandiri (ICP)</dt>
+                <dd className="mono-num">RMSE Total {UAV_SURVEY_FACTS.akurasiIcp}</dd>
+              </div>
+              <div>
+                <dt>Sistem Koordinat</dt>
+                <dd>{UAV_SURVEY_FACTS.sistemKoordinat}</dd>
+              </div>
+              <div>
+                <dt>Luas Cakupan Pemetaan</dt>
+                <dd className="mono-num">{UAV_SURVEY_FACTS.luasCakupan}</dd>
+              </div>
+            </dl>
+          ) : (
+            <dl className="kv-compact">
+              <div>
+                <dt>Wahana & Kamera</dt>
+                <dd>{UAV_SURVEY_FACTS.wahanaSensor}</dd>
+              </div>
+              <div>
+                <dt>Jumlah Citra Udara</dt>
+                <dd className="mono-num">{UAV_SURVEY_FACTS.jumlahFoto}</dd>
+              </div>
+              <div>
+                <dt>Resolusi Tanah & Tinggi Terbang</dt>
+                <dd className="mono-num">
+                  {UAV_SURVEY_FACTS.resolusiTanah} pada tinggi {UAV_SURVEY_FACTS.tinggiTerbang}
+                </dd>
+              </div>
+              <div>
+                <dt>Kerapatan DEM</dt>
+                <dd className="mono-num">{UAV_SURVEY_FACTS.kerapatanDem}</dd>
+              </div>
+            </dl>
+          )}
         </div>
-      )}
+      </dialog>
     </div>
   )
 }

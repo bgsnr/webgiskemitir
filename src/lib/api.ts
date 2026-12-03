@@ -11,6 +11,16 @@ export interface ApiEnvelope<T> {
   meta?: { nextCursor?: string | null; limit?: number }
 }
 
+export type DroughtSeverity = 'normal' | 'waspada' | 'siaga' | 'awas'
+export type JenisKondisi =
+  | 'air_sumur_berkurang'
+  | 'air_sumur_habis'
+  | 'sumber_air_kering'
+  | 'gagal_panen'
+  | 'butuh_air_bersih'
+  | 'lainnya'
+export type ReportStatus = 'terkirim' | 'diverifikasi' | 'ditindaklanjuti' | 'selesai' | 'ditolak'
+
 export interface BasemapItem {
   id: string
   name: string
@@ -87,29 +97,219 @@ export interface SpatialLayer {
   updatedAt: string
 }
 
-export interface Observation {
+export interface PublicReport {
   id: string
-  category: string
-  severity: 'normal' | 'waspada' | 'siaga' | 'awas'
-  title: string
-  notes: string
-  properties: Record<string, unknown>
+  jenisKondisi: JenisKondisi
+  severity: DroughtSeverity
+  keterangan: string
+  kkTerdampak: number | null
+  status: ReportStatus
   observedAt: string
   lng: number
   lat: number
+  photoKeys: string[]
+}
+
+export interface ReportDetail extends PublicReport {
+  clientId: string
+  createdAt: string
+  updatedAt: string
+  catatanStatus: string | null
+  riwayat: { dari: ReportStatus | null; ke: ReportStatus; catatan: string; waktu: string }[]
+  dusun: { id: string; kode: string; nama: string } | null
+  reporter: { id: string; name: string } | null
 }
 
 export interface DroughtSummary {
-  totalObservations: number
-  bySeverity: { normal: number; waspada: number; siaga: number; awas: number }
+  totalReports: number
+  bySeverity: Record<DroughtSeverity, number>
   latestObservedAt: string | null
   totalPublicLayers: number
 }
 
-/** UserProfile dari openapi.json bekemitir. */
+export interface DashboardOverview {
+  totalDusun: number
+  totalPublicLayers: number
+  totalSumberAir: number
+  sumberAirPerKondisi: Record<string, number>
+  laporanTerverifikasi: number
+  laporanMenungguVerifikasi: number
+  laporanPerKeparahan: Record<DroughtSeverity, number>
+  partisipatifValid: number
+  partisipatifMenungguValidasi: number
+  wilayahPerKelasPrioritas: Record<string, number>
+  priorityRunId: string | null
+  dihitungPada: string
+}
+
+export type JenisSumberAir =
+  | 'sumur_gali'
+  | 'sumur_bor'
+  | 'mata_air'
+  | 'embung'
+  | 'sungai'
+  | 'tandon_pah'
+  | 'pdam_pamsimas'
+export type KondisiAir = 'baik' | 'berkurang' | 'kering' | 'rusak'
+export type KualitasAir = 'jernih' | 'keruh' | 'berbau' | 'berasa'
+export type AksesAir = 'umum' | 'pribadi'
+
+export interface WaterSourceItem {
+  id: string
+  kode: string
+  nama: string
+  jenis: JenisSumberAir
+  akses: AksesAir
+  pengelola: string | null
+  adminUnitId: string | null
+  dusunNama: string | null
+  kondisiHujan: KondisiAir | null
+  kondisiKemarau: KondisiAir | null
+  kondisiTerkini: KondisiAir | null
+  debit: number | null
+  kapasitas: number | null
+  kualitas: KualitasAir | null
+  kkPengguna: number | null
+  jamAkses: string | null
+  catatan: string
+  surveiTerakhir: string | null
+  lng: number
+  lat: number
+  updatedAt: string
+}
+
+export type DampakPartisipatif = 'rendah' | 'sedang' | 'tinggi'
+export type StatusValidasiPartisipatif =
+  | 'draf'
+  | 'menunggu_validasi'
+  | 'valid'
+  | 'perlu_revisi'
+  | 'ditolak'
+export type KesesuaianAncaman =
+  | 'sesuai'
+  | 'tidak_sesuai_underestimated'
+  | 'tidak_sesuai_perlu_verifikasi'
+
+export interface ParticipatoryCategory {
+  kode: string
+  nama: string
+  geometriDiizinkan: ('Point' | 'LineString' | 'Polygon')[]
+  terkaitDampak: boolean
+  ikon: string
+  warna: string
+  displayOrder: number
+}
+
+export interface ParticipatoryFeatureItem {
+  id: string
+  clientId: string
+  categoryKode: string
+  categoryNama: string
+  categoryWarna: string
+  keterangan: string
+  dampak: DampakPartisipatif | null
+  kkTerdampak: number | null
+  statusValidasi: StatusValidasiPartisipatif
+  catatanValidator: string | null
+  hazardClass: 'rendah' | 'sedang' | 'tinggi' | null
+  kesesuaian: KesesuaianAncaman | null
+  adminUnitId: string | null
+  dusunNama: string | null
+  geometryType: 'Point' | 'LineString' | 'Polygon'
+  geometry: { type: 'Point' | 'LineString' | 'Polygon'; coordinates: unknown }
+  centroidLng: number
+  centroidLat: number
+  photoKeys: string[]
+  observedAt: string
+  updatedAt: string
+  reporterName: string | null
+}
+
+export interface DusunConcordanceItem {
+  adminUnitId: string
+  kode: string
+  nama: string
+  totalDinilai: number
+  jumlahSesuai: number
+  jumlahUnderestimated: number
+  jumlahPerluVerifikasi: number
+  persenSesuai: number | null
+}
+
+export interface PriorityWeights {
+  risiko: number
+  kondisi_sumber_air: number
+  aksesibilitas: number
+  partisipatif: number
+}
+
+export interface PriorityScoreItem {
+  adminUnitId: string
+  kode: string
+  nama: string
+  jumlahKk: number | null
+  statusKekeringanDusun: string | null
+  komponen: PriorityWeights
+  skor: number
+  kelas: 1 | 2 | 3 | 4
+  rekomendasi: string
+  centroidLng: number
+  centroidLat: number
+}
+
+export interface PriorityOverview {
+  runId: string | null
+  status: 'terbit' | 'simulasi' | 'baseline_otomatis'
+  bobot: PriorityWeights
+  defaultBobot: PriorityWeights
+  metodeKlasifikasi: 'natural_breaks' | 'kuantil'
+  catatan: string
+  publishedAt: string | null
+  items: PriorityScoreItem[]
+}
+
+export interface AccessibilityOverview {
+  totalSegmenJalan: number
+  totalPanjangKm: number
+  bisaMotorPersen: number | null
+  byKelas: {
+    kelas: string
+    segmenCount: number
+    totalPanjangM: number
+    bisaMotorCount: number
+  }[]
+  jangkauanSumberAirPerDusun: {
+    adminUnitId: string
+    kode: string
+    nama: string
+    nearestSourceNama: string | null
+    nearestSourceJenis: string | null
+    nearestSourceKondisi: string | null
+    jarakMeter: number | null
+    centroidLng: number
+    centroidLat: number
+  }[]
+}
+
+export interface ArticleSummary {
+  id: string
+  slug: string
+  judul: string
+  ringkasan: string
+  kategori: string
+  coverKey: string | null
+  pinned: boolean
+  publishedAt: string | null
+}
+
+export interface ArticleDetail extends ArticleSummary {
+  isi: string
+  updatedAt: string
+  status?: 'draf' | 'terbit'
+}
+
 export interface AuthUser {
   id: string
-  /** Login admin di web; null untuk warga. */
   username: string | null
   email: string | null
   phone: string | null
@@ -119,15 +319,19 @@ export interface AuthUser {
   adminUnitId: string | null
 }
 
-// Endpoint yang tidak boleh memicu refresh otomatis (sudah urusan sesi itu sendiri)
+export function storageUrl(key: string): string {
+  return `${API_BASE}/api/v1/storage/${key.replace(/^\/+/, '')}`
+}
+
 const NO_REFRESH_PATHS = ['/api/v1/auth/login', '/api/v1/auth/refresh', '/api/v1/auth/logout']
 
 async function apiRequest<T>(path: string, init: RequestInit = {}, allowRefresh = true): Promise<T> {
+  const isRawBody = init.body instanceof Uint8Array || init.body instanceof ArrayBuffer || init.body instanceof Blob
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     credentials: 'include',
     headers: {
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init.body && !isRawBody ? { 'Content-Type': 'application/json' } : {}),
       ...(init.headers || {}),
     },
   })
@@ -154,14 +358,138 @@ export const api = {
   patchMapConfig: (patch: Record<string, unknown>) =>
     apiRequest<MapConfig>('/api/v1/map-config', { method: 'PATCH', body: JSON.stringify(patch) }),
   getLayers: () => apiRequest<{ items: SpatialLayer[] }>('/api/v1/layers'),
+  importGeoJsonLayer: (payload: { slug: string; name: string; geojson: unknown }) =>
+    apiRequest<{ layer: SpatialLayer }>('/api/v1/layers/import-geojson', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   getSummary: () => apiRequest<DroughtSummary>('/api/v1/summaries/drought'),
-  getObservations: (severity?: string) => {
+  getDashboard: () => apiRequest<DashboardOverview>('/api/v1/summaries/dashboard'),
+
+  getPublicReports: (severity?: string) => {
     const qs = new URLSearchParams({ limit: '50' })
     if (severity && severity !== 'all') qs.set('severity', severity)
-    return apiRequest<{ items: Observation[] }>(`/api/v1/observations?${qs.toString()}`)
+    return apiRequest<{ items: PublicReport[] }>(`/api/v1/reports?${qs.toString()}`)
   },
-  getMe: () => apiRequest<{ user: AuthUser }>('/api/v1/auth/me'),
-  /** Khusus admin: username + kata sandi → cookie httpOnly. */
+  getReportQueue: (status = 'semua') =>
+    apiRequest<{ items: ReportDetail[] }>(
+      `/api/v1/reports/queue?${new URLSearchParams({ limit: '50', status })}`
+    ),
+  syncReport: (item: {
+    clientId: string
+    jenisKondisi: JenisKondisi
+    severity: DroughtSeverity
+    keterangan: string
+    kkTerdampak?: number
+    observedAt: string
+    lng: number
+    lat: number
+  }) =>
+    apiRequest<{ syncedCount: number }>('/api/v1/reports/sync', {
+      method: 'POST',
+      body: JSON.stringify({ items: [item] }),
+    }),
+  updateReportStatus: (id: string, status: ReportStatus, catatan: string) =>
+    apiRequest<{ report: ReportDetail }>(`/api/v1/reports/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, catatan }),
+    }),
+
+  getWaterSources: (kondisi?: string, jenis?: string) => {
+    const qs = new URLSearchParams()
+    if (kondisi && kondisi !== 'all') qs.set('kondisi', kondisi)
+    if (jenis && jenis !== 'all') qs.set('jenis', jenis)
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return apiRequest<{ items: WaterSourceItem[] }>(`/api/v1/water-sources${suffix}`)
+  },
+  createWaterSource: (payload: Record<string, unknown>) =>
+    apiRequest<{ item: WaterSourceItem }>('/api/v1/water-sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateWaterSource: (id: string, patch: Record<string, unknown>) =>
+    apiRequest<{ item: WaterSourceItem }>(`/api/v1/water-sources/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteWaterSource: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/v1/water-sources/${id}`, { method: 'DELETE' }),
+
+  getParticipatoryCategories: () =>
+    apiRequest<{ items: ParticipatoryCategory[] }>('/api/v1/participatory/categories'),
+  getPublicParticipatory: (category?: string, kesesuaian?: string) => {
+    const qs = new URLSearchParams()
+    if (category && category !== 'all') qs.set('category', category)
+    if (kesesuaian && kesesuaian !== 'all') qs.set('kesesuaian', kesesuaian)
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return apiRequest<{
+      items: ParticipatoryFeatureItem[]
+      concordancePerDusun: DusunConcordanceItem[]
+    }>(`/api/v1/participatory${suffix}`)
+  },
+  getParticipatoryQueue: (status = 'semua') =>
+    apiRequest<{ items: ParticipatoryFeatureItem[] }>(
+      `/api/v1/participatory/queue?${new URLSearchParams({ status })}`
+    ),
+  createParticipatory: (payload: Record<string, unknown>) =>
+    apiRequest<{ item: ParticipatoryFeatureItem }>('/api/v1/participatory', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  validateParticipatory: (
+    id: string,
+    statusValidasi: 'valid' | 'perlu_revisi' | 'ditolak',
+    catatanValidator: string
+  ) =>
+    apiRequest<{ item: ParticipatoryFeatureItem }>(`/api/v1/participatory/${id}/validate`, {
+      method: 'PATCH',
+      body: JSON.stringify({ statusValidasi, catatanValidator }),
+    }),
+
+  getPriorities: () => apiRequest<PriorityOverview>('/api/v1/priorities'),
+  calculatePriorities: (payload: {
+    bobot: PriorityWeights
+    mode: 'simulasi' | 'terbit'
+    catatan?: string
+  }) =>
+    apiRequest<PriorityOverview>('/api/v1/priorities/calculate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getAccessibility: () => apiRequest<AccessibilityOverview>('/api/v1/accessibility'),
+
+  getArticles: (kategori?: string) => {
+    const qs = new URLSearchParams({ limit: '30' })
+    if (kategori && kategori !== 'all') qs.set('kategori', kategori)
+    return apiRequest<{ items: ArticleSummary[] }>(`/api/v1/articles?${qs.toString()}`)
+  },
+  getArticleBySlug: (slug: string) =>
+    apiRequest<{ article: ArticleDetail }>(`/api/v1/articles/${encodeURIComponent(slug)}`),
+  getAdminArticles: () => apiRequest<{ items: ArticleDetail[] }>('/api/v1/articles/admin/all'),
+  createArticle: (payload: Record<string, unknown>) =>
+    apiRequest<{ article: ArticleDetail }>('/api/v1/articles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateArticle: (id: string, patch: Record<string, unknown>) =>
+    apiRequest<{ article: ArticleDetail }>(`/api/v1/articles/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteArticle: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/v1/articles/${id}`, { method: 'DELETE' }),
+  uploadArticleCover: async (file: File) => {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    return apiRequest<{ coverKey: string; uploadedBytes: number }>('/api/v1/articles/cover-upload', {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: bytes,
+    })
+  },
+
+  getMe: () => apiRequest<{ user: AuthUser }>('/api/v1/auth/me', {}, false),
   login: (username: string, password: string) =>
     apiRequest<{ user: AuthUser }>('/api/v1/auth/login', {
       method: 'POST',
@@ -170,7 +498,6 @@ export const api = {
   logout: () => apiRequest<{ loggedOut: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
   updateMe: (patch: { name: string }) =>
     apiRequest<{ user: AuthUser }>('/api/v1/auth/me', { method: 'PATCH', body: JSON.stringify(patch) }),
-  /** Sesi web diperbarui lewat cookie baru; perangkat lain keluar. */
   changePassword: (currentPassword: string, newPassword: string) =>
     apiRequest<{ user: AuthUser }>('/api/v1/auth/me/password', {
       method: 'POST',
@@ -184,10 +511,5 @@ export const api = {
     apiRequest<{ user: AuthUser }>(`/api/v1/auth/users/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ isActive }),
-    }),
-  importGeoJsonLayer: (payload: { slug: string; name: string; geojson: unknown }) =>
-    apiRequest<{ layer: SpatialLayer }>('/api/v1/layers/import-geojson', {
-      method: 'POST',
-      body: JSON.stringify(payload),
     }),
 }

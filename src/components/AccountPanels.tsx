@@ -203,7 +203,7 @@ export function UsersPanel({ currentUserId }: { currentUserId: string }) {
                       })
                     }
                   >
-                    {u.isActive ? 'Aktif — Nonaktifkan' : 'Nonaktif — Aktifkan'}
+                    {u.isActive ? 'Aktif (Nonaktifkan)' : 'Nonaktif (Aktifkan)'}
                   </button>
                 </td>
               </tr>
@@ -239,7 +239,7 @@ export function UsersPanel({ currentUserId }: { currentUserId: string }) {
             type="text"
             required
             pattern="[a-zA-Z0-9._\-]{3,32}"
-            title="3–32 karakter: huruf, angka, titik, garis bawah, atau tanda hubung"
+            title="3 sampai 32 karakter: huruf, angka, titik, garis bawah, atau tanda hubung"
             autoCapitalize="none"
             value={newAdmin.username}
             onChange={(e) => setNewAdmin({ ...newAdmin, username: e.target.value })}
