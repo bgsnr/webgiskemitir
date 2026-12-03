@@ -1,0 +1,5 @@
+dist
+bun.lock
+public
+# Dokumen ditulis manual; Prettier hanya untuk kode
+*.md

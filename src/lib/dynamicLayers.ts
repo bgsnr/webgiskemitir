@@ -52,7 +52,8 @@ export const DYNAMIC_BUILTIN_LAYERS: readonly SpatialLayer[] = [
     id: 'builtin-partisipatif',
     slug: 'partisipatif',
     name: 'Peta Partisipatif Masyarakat (Titik/Garis/Poligon)',
-    description: 'Pengetahuan warga tervalidasi beserta status kesesuaiannya terhadap Peta Ancaman.',
+    description:
+      'Pengetahuan warga tervalidasi beserta status kesesuaiannya terhadap Peta Ancaman.',
     groupCode: 'partisipatif',
     layerCode: 'L-50',
     displayOrder: 75,

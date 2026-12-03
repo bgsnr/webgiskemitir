@@ -115,7 +115,7 @@
     --shadow-overlay: 0 14px 34px rgba(0, 0, 0, 0.52);
   }
 
-  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+  &:has(> head > meta[name='color-scheme'][content='dark']) {
     color-scheme: dark;
     --brand-primary: var(--brand-primary-d);
     --brand-on-primary: var(--brand-on-primary-d);
@@ -143,7 +143,7 @@
     --shadow-overlay: 0 14px 34px rgba(0, 0, 0, 0.52);
   }
 
-  &:has(> head > meta[name="color-scheme"][content="light"]) {
+  &:has(> head > meta[name='color-scheme'][content='light']) {
     color-scheme: light;
     --brand-primary: var(--brand-primary-l);
     --brand-on-primary: var(--brand-on-primary-l);
@@ -1113,7 +1113,7 @@ code {
 /* Legenda & Inspektor Objek Peta */
 .legend-anchor {
   position: absolute;
-  bottom: 14px;
+  bottom: 40px; /* di atas logo Mapbox kiri bawah (wajib terlihat sesuai ToS Mapbox) */
   left: 14px;
   z-index: 12;
 }
@@ -2315,7 +2315,7 @@ dialog::backdrop {
   }
 
   .legend-anchor {
-    bottom: 10px;
+    bottom: 38px;
     left: 10px;
   }
 
@@ -2337,5 +2337,10 @@ dialog::backdrop {
 @media (max-width: 460px) {
   .metric-grid {
     grid-template-columns: 1fr;
+  }
+
+  /* Nama aplikasi terpotong jadi "Kemi…" di ponsel; logo + aria-label tombol sudah cukup */
+  .brand-copy {
+    display: none;
   }
 }

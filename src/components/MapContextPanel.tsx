@@ -544,7 +544,8 @@ export function MapContextPanel({
                         <div>
                           <strong>{item.nama}</strong>
                           <div className="muted-line">
-                            Skor <strong className="mono-num">{(item.skor * 100).toFixed(1)}</strong>
+                            Skor{' '}
+                            <strong className="mono-num">{(item.skor * 100).toFixed(1)}</strong>
                             {item.jumlahKk !== null ? ` · ${item.jumlahKk} KK` : ''}
                           </div>
                         </div>
@@ -570,7 +571,10 @@ export function MapContextPanel({
                 <SlidersHorizontal size={15} aria-hidden="true" />
                 <span>Simulasi Bobot Penilaian</span>
               </summary>
-              <form className="form-stack sim-form" onSubmit={(e) => void runPriorityCalc('simulasi', e)}>
+              <form
+                className="form-stack sim-form"
+                onSubmit={(e) => void runPriorityCalc('simulasi', e)}
+              >
                 <label>
                   <span>Risiko & Laporan ({simRisiko}%)</span>
                   <input

@@ -65,7 +65,9 @@ export function AdminWorkspace({
   const [partStatusFilter, setPartStatusFilter] = useState('semua')
   const [partNotes, setPartNotes] = useState<Record<string, string>>({})
   const [newPartCat, setNewPartCat] = useState('kekurangan_air')
-  const [newPartGeomType, setNewPartGeomType] = useState<'Point' | 'LineString' | 'Polygon'>('Point')
+  const [newPartGeomType, setNewPartGeomType] = useState<'Point' | 'LineString' | 'Polygon'>(
+    'Point'
+  )
   const [newPartCoords, setNewPartCoords] = useState('[110.292, -7.228]')
   const [newPartDampak, setNewPartDampak] = useState<'rendah' | 'sedang' | 'tinggi'>('tinggi')
   const [newPartKet, setNewPartKet] = useState('')
@@ -212,7 +214,12 @@ export function AdminWorkspace({
     if (!file) return
     const base = file.name.replace(/\.(geo)?json$/i, '')
     if (!gjSlug) {
-      setGjSlug(base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+      setGjSlug(
+        base
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+      )
     }
     if (!gjName) setGjName(base.replace(/[_-]+/g, ' '))
   }
@@ -702,7 +709,9 @@ export function AdminWorkspace({
                   <select
                     className="ctrl-select"
                     value={wsForm.jenis}
-                    onChange={(e) => setWsForm({ ...wsForm, jenis: e.target.value as JenisSumberAir })}
+                    onChange={(e) =>
+                      setWsForm({ ...wsForm, jenis: e.target.value as JenisSumberAir })
+                    }
                   >
                     {Object.entries(JENIS_SUMBER_AIR_LABEL).map(([k, v]) => (
                       <option key={k} value={k}>

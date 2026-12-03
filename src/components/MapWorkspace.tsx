@@ -62,6 +62,8 @@ interface SearchEntry {
 
 interface Props {
   menuId: ThematicMapMenuId
+  /** Disembunyikan (bukan di-unmount) saat menu non-peta aktif agar tidak memicu Map Load baru */
+  hidden: boolean
   mapConfig: MapConfig
   layers: SpatialLayer[]
   layerState: Record<string, LayerState>
@@ -148,7 +150,7 @@ function attachMvtLayer(map: mapboxgl.Map, layer: SpatialLayer, state: LayerStat
       tiles: [tilesUrl],
       bounds: layer.bbox,
       minzoom: layer.minZoom,
-      maxzoom: layer.maxZoom,
+      maxzoom: Math.min(layer.maxZoom, 14),
     })
   }
 
@@ -351,7 +353,7 @@ function attachMvtLayer(map: mapboxgl.Map, layer: SpatialLayer, state: LayerStat
                   '#d97706',
                   '#dc2626',
                 ]
-              : ((layer.styleConfig?.strokeColor as string) || '#0284c7'),
+              : (layer.styleConfig?.strokeColor as string) || '#0284c7',
           'line-width': 3,
           'line-opacity': state.opacity,
         },
@@ -435,6 +437,7 @@ function attachMvtLayer(map: mapboxgl.Map, layer: SpatialLayer, state: LayerStat
 
 export function MapWorkspace({
   menuId,
+  hidden,
   mapConfig,
   layers,
   layerState,
@@ -465,6 +468,11 @@ export function MapWorkspace({
 
   const [styleReady, setStyleReady] = useState(false)
   const [is3D, setIs3D] = useState(mapConfig.terrain.enabled)
+
+  // Kanvas berukuran 0 selama disembunyikan; trackResize Mapbox hanya memantau window
+  useEffect(() => {
+    if (!hidden) mapRef.current?.resize()
+  }, [hidden])
   const [basemapId, setBasemapId] = useState(
     () => mapConfig.basemaps.find((b) => b.isDefault)?.id ?? mapConfig.basemaps[0]?.id ?? ''
   )
@@ -1022,7 +1030,7 @@ export function MapWorkspace({
   ]
 
   return (
-    <div className="map-stage">
+    <div className="map-stage" hidden={hidden}>
       <div
         ref={containerRef}
         className="map-canvas"
@@ -1462,7 +1470,9 @@ export function MapWorkspace({
       )}
 
       {/* Tombol Legenda Kiri Bawah */}
-      <div className={`legend-anchor ${drawerOpen || inspected ? 'hide-on-phone' : ''}`}>
+      <div
+        className={`legend-anchor ${drawerOpen || inspected || contextOpen ? 'hide-on-phone' : ''}`}
+      >
         <button
           type="button"
           className="legend-pill"
@@ -1528,7 +1538,12 @@ export function MapWorkspace({
               </span>
             </div>
             <form method="dialog">
-              <button type="submit" className="icon-btn" aria-label="Tutup rincian akurasi" autoFocus>
+              <button
+                type="submit"
+                className="icon-btn"
+                aria-label="Tutup rincian akurasi"
+                autoFocus
+              >
                 <X size={18} aria-hidden="true" />
               </button>
             </form>

@@ -128,11 +128,7 @@ export function DashboardView({
           </div>
         </button>
 
-        <button
-          type="button"
-          className="metric-card"
-          onClick={() => onNavigate('sumber-air')}
-        >
+        <button type="button" className="metric-card" onClick={() => onNavigate('sumber-air')}>
           <div className="metric-head">
             <span>Sumber Air Desa</span>
             <span className="metric-icon" aria-hidden="true">
@@ -147,11 +143,7 @@ export function DashboardView({
           </div>
         </button>
 
-        <button
-          type="button"
-          className="metric-card"
-          onClick={() => onNavigate('laporan')}
-        >
+        <button type="button" className="metric-card" onClick={() => onNavigate('laporan')}>
           <div className="metric-head">
             <span>Laporan Warga</span>
             <span className="metric-icon" aria-hidden="true">
@@ -168,11 +160,7 @@ export function DashboardView({
           </div>
         </button>
 
-        <button
-          type="button"
-          className="metric-card"
-          onClick={() => onNavigate('ancaman')}
-        >
+        <button type="button" className="metric-card" onClick={() => onNavigate('ancaman')}>
           <div className="metric-head">
             <span>Lapisan Peta</span>
             <span className="metric-icon" aria-hidden="true">
@@ -406,7 +394,10 @@ export function ReportsView({
       <header className="page-header">
         <div>
           <h1>Laporan Masyarakat</h1>
-          <p>Laporan lapangan yang telah diverifikasi petugas desa (koordinat publik disamarkan ±50 m).</p>
+          <p>
+            Laporan lapangan yang telah diverifikasi petugas desa (koordinat publik disamarkan ±50
+            m).
+          </p>
         </div>
 
         <div className="btn-row">
@@ -564,7 +555,9 @@ export function ReportsView({
         <section className="panel">
           <div className="empty-callout">
             <strong>Tidak Ada Laporan pada Filter Ini</strong>
-            <p>Ubah pilihan tingkat keparahan di atas atau periksa antrean baru di menu Admin Desa.</p>
+            <p>
+              Ubah pilihan tingkat keparahan di atas atau periksa antrean baru di menu Admin Desa.
+            </p>
           </div>
         </section>
       ) : (
@@ -668,9 +661,7 @@ export function EducationView({
   const dialogRef = useRef<HTMLDialogElement | null>(null)
 
   const categories = Array.from(new Set(articles.map((a) => a.kategori)))
-  const visibleArticles = articles.filter(
-    (a) => catFilter === 'all' || a.kategori === catFilter
-  )
+  const visibleArticles = articles.filter((a) => catFilter === 'all' || a.kategori === catFilter)
 
   useEffect(() => {
     const dlg = dialogRef.current

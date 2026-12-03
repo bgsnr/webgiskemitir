@@ -39,12 +39,7 @@ import {
 } from './lib/api'
 import type { ThematicMapMenuId } from './lib/labels'
 
-export type MenuId =
-  | 'dashboard'
-  | ThematicMapMenuId
-  | 'laporan'
-  | 'edukasi'
-  | 'admin'
+export type MenuId = 'dashboard' | ThematicMapMenuId | 'laporan' | 'edukasi' | 'admin'
 
 interface MenuItem {
   id: MenuId
@@ -113,6 +108,8 @@ function getRenderedScheme(): 'light' | 'dark' {
 
 export default function App() {
   const [activeMenu, setActiveMenu] = useState<MenuId>('dashboard')
+  // Menu peta terakhir; MapWorkspace tetap terpasang setelah dibuka sekali (1 Map Load per sesi)
+  const [lastMapMenu, setLastMapMenu] = useState<ThematicMapMenuId | null>(null)
   const [scheme, setScheme] = useState<'light' | 'dark'>(() =>
     typeof window !== 'undefined' ? getRenderedScheme() : 'light'
   )
@@ -129,7 +126,9 @@ export default function App() {
 
   const [waterSources, setWaterSources] = useState<WaterSourceItem[]>([])
   const [accessibility, setAccessibility] = useState<AccessibilityOverview | null>(null)
-  const [participatoryCategories, setParticipatoryCategories] = useState<ParticipatoryCategory[]>([])
+  const [participatoryCategories, setParticipatoryCategories] = useState<ParticipatoryCategory[]>(
+    []
+  )
   const [participatoryItems, setParticipatoryItems] = useState<ParticipatoryFeatureItem[]>([])
   const [concordancePerDusun, setConcordancePerDusun] = useState<DusunConcordanceItem[]>([])
   const [priorityOverview, setPriorityOverview] = useState<PriorityOverview | null>(null)
@@ -340,7 +339,7 @@ export default function App() {
         next[slug] = {
           ...next[slug],
           visible: isCoreCombo,
-          opacity: slug === 'batas-dusun-kemitir' ? 0.55 : next[slug]?.opacity ?? 0.9,
+          opacity: slug === 'batas-dusun-kemitir' ? 0.55 : (next[slug]?.opacity ?? 0.9),
         }
       }
       return next
@@ -392,6 +391,10 @@ export default function App() {
   }
 
   const currentMenu = MENUS.find((m) => m.id === activeMenu) ?? MENUS[0]!
+  if (currentMenu.isMap && lastMapMenu !== currentMenu.id) {
+    setLastMapMenu(currentMenu.id as ThematicMapMenuId)
+  }
+  const mapMenuId = currentMenu.isMap ? (currentMenu.id as ThematicMapMenuId) : lastMapMenu
   const sections: MenuItem['section'][] = ['Utama', 'Peta Desa', 'Layanan']
 
   const renderMenuButtons = () =>
@@ -466,9 +469,7 @@ export default function App() {
             type="button"
             className="theme-toggle-btn"
             onClick={toggleColorScheme}
-            aria-label={
-              scheme === 'dark' ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'
-            }
+            aria-label={scheme === 'dark' ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
           >
             {scheme === 'dark' ? (
               <>
@@ -496,7 +497,12 @@ export default function App() {
           <div className="mobile-nav-head">
             <strong>Menu Navigasi</strong>
             <form method="dialog">
-              <button type="submit" className="icon-btn icon-btn-ghost" aria-label="Tutup menu" autoFocus>
+              <button
+                type="submit"
+                className="icon-btn icon-btn-ghost"
+                aria-label="Tutup menu"
+                autoFocus
+              >
                 <X size={18} aria-hidden="true" />
               </button>
             </form>
@@ -538,100 +544,106 @@ export default function App() {
             <div className="token-empty-state">
               <span className="muted-line">Memuat data spasial Desa Kemitir...</span>
             </div>
-          ) : currentMenu.isMap ? (
-            <MapWorkspace
-              menuId={currentMenu.id as ThematicMapMenuId}
-              mapConfig={mapConfig}
-              layers={layers}
-              layerState={layerState}
-              activePresetSlug={activePresetSlug}
-              focusCoord={focusCoord}
-              waterSources={waterSources}
-              accessibility={accessibility}
-              participatoryCategories={participatoryCategories}
-              participatoryItems={participatoryItems}
-              concordancePerDusun={concordancePerDusun}
-              priorityOverview={priorityOverview}
-              reports={reports}
-              user={user}
-              onToggleLayer={(slug) =>
-                setLayerState((prev) => ({
-                  ...prev,
-                  [slug]: {
-                    visible: !(prev[slug]?.visible ?? false),
-                    opacity: prev[slug]?.opacity ?? 0.85,
-                    order: prev[slug]?.order ?? 50,
-                  },
-                }))
-              }
-              onEnsureLayerVisible={ensureLayerVisible}
-              onOpacityChange={(slug, opacity) =>
-                setLayerState((prev) => ({
-                  ...prev,
-                  [slug]: {
-                    visible: prev[slug]?.visible ?? true,
-                    opacity,
-                    order: prev[slug]?.order ?? 50,
-                  },
-                }))
-              }
-              onMoveLayerOrder={handleMoveLayerOrder}
-              onApplyPreset={handleApplyPreset}
-              onActivateComboOverlay={handleActivateComboOverlay}
-              onFlyTo={handleFlyTo}
-              onOpenMenu={(m) => handleSelectMenu(m)}
-              onPriorityUpdated={setPriorityOverview}
-            />
-          ) : activeMenu === 'dashboard' ? (
-            <DashboardView
-              dashboard={dashboard}
-              priorityOverview={priorityOverview}
-              layers={layers}
-              reports={reports}
-              reportsLoading={reportsLoading}
-              reportsError={reportsError}
-              articles={articles}
-              onNavigate={(m) => handleSelectMenu(m)}
-              onFocusMapCoord={(lng, lat, slug) => {
-                setActiveMenu('peta-dasar')
-                ensureLayerVisible(slug)
-                handleFlyTo(lng, lat, 16)
-              }}
-            />
-          ) : activeMenu === 'laporan' ? (
-            <ReportsView
-              reports={reports}
-              loading={reportsLoading}
-              error={reportsError}
-              severityFilter={severityFilter}
-              user={user}
-              onFilterChange={handleSeverityFilter}
-              onFocusReport={(r) => {
-                setActiveMenu('peta-dasar')
-                ensureLayerVisible('laporan')
-                handleFlyTo(r.lng, r.lat, 16)
-              }}
-              onRefresh={loadCoreData}
-              onOpenAdmin={() => handleSelectMenu('admin')}
-            />
-          ) : activeMenu === 'edukasi' ? (
-            <EducationView
-              articles={articles}
-              loading={articlesLoading}
-              error={articlesError}
-              onRefresh={loadCoreData}
-            />
           ) : (
-            <AdminWorkspace
-              user={user}
-              mapConfig={mapConfig}
-              layers={layers}
-              waterSources={waterSources}
-              participatoryCategories={participatoryCategories}
-              onAuthChange={setUser}
-              onConfigUpdated={setMapConfig}
-              onRefreshAll={loadCoreData}
-            />
+            <>
+              {mapMenuId && (
+                <MapWorkspace
+                  menuId={mapMenuId}
+                  hidden={!currentMenu.isMap}
+                  mapConfig={mapConfig}
+                  layers={layers}
+                  layerState={layerState}
+                  activePresetSlug={activePresetSlug}
+                  focusCoord={focusCoord}
+                  waterSources={waterSources}
+                  accessibility={accessibility}
+                  participatoryCategories={participatoryCategories}
+                  participatoryItems={participatoryItems}
+                  concordancePerDusun={concordancePerDusun}
+                  priorityOverview={priorityOverview}
+                  reports={reports}
+                  user={user}
+                  onToggleLayer={(slug) =>
+                    setLayerState((prev) => ({
+                      ...prev,
+                      [slug]: {
+                        visible: !(prev[slug]?.visible ?? false),
+                        opacity: prev[slug]?.opacity ?? 0.85,
+                        order: prev[slug]?.order ?? 50,
+                      },
+                    }))
+                  }
+                  onEnsureLayerVisible={ensureLayerVisible}
+                  onOpacityChange={(slug, opacity) =>
+                    setLayerState((prev) => ({
+                      ...prev,
+                      [slug]: {
+                        visible: prev[slug]?.visible ?? true,
+                        opacity,
+                        order: prev[slug]?.order ?? 50,
+                      },
+                    }))
+                  }
+                  onMoveLayerOrder={handleMoveLayerOrder}
+                  onApplyPreset={handleApplyPreset}
+                  onActivateComboOverlay={handleActivateComboOverlay}
+                  onFlyTo={handleFlyTo}
+                  onOpenMenu={(m) => handleSelectMenu(m)}
+                  onPriorityUpdated={setPriorityOverview}
+                />
+              )}
+              {currentMenu.isMap ? null : activeMenu === 'dashboard' ? (
+                <DashboardView
+                  dashboard={dashboard}
+                  priorityOverview={priorityOverview}
+                  layers={layers}
+                  reports={reports}
+                  reportsLoading={reportsLoading}
+                  reportsError={reportsError}
+                  articles={articles}
+                  onNavigate={(m) => handleSelectMenu(m)}
+                  onFocusMapCoord={(lng, lat, slug) => {
+                    setActiveMenu('peta-dasar')
+                    ensureLayerVisible(slug)
+                    handleFlyTo(lng, lat, 16)
+                  }}
+                />
+              ) : activeMenu === 'laporan' ? (
+                <ReportsView
+                  reports={reports}
+                  loading={reportsLoading}
+                  error={reportsError}
+                  severityFilter={severityFilter}
+                  user={user}
+                  onFilterChange={handleSeverityFilter}
+                  onFocusReport={(r) => {
+                    setActiveMenu('peta-dasar')
+                    ensureLayerVisible('laporan')
+                    handleFlyTo(r.lng, r.lat, 16)
+                  }}
+                  onRefresh={loadCoreData}
+                  onOpenAdmin={() => handleSelectMenu('admin')}
+                />
+              ) : activeMenu === 'edukasi' ? (
+                <EducationView
+                  articles={articles}
+                  loading={articlesLoading}
+                  error={articlesError}
+                  onRefresh={loadCoreData}
+                />
+              ) : (
+                <AdminWorkspace
+                  user={user}
+                  mapConfig={mapConfig}
+                  layers={layers}
+                  waterSources={waterSources}
+                  participatoryCategories={participatoryCategories}
+                  onAuthChange={setUser}
+                  onConfigUpdated={setMapConfig}
+                  onRefreshAll={loadCoreData}
+                />
+              )}
+            </>
           )}
         </main>
       </div>

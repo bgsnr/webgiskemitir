@@ -143,13 +143,7 @@ export interface DashboardOverview {
 }
 
 export type JenisSumberAir =
-  | 'sumur_gali'
-  | 'sumur_bor'
-  | 'mata_air'
-  | 'embung'
-  | 'sungai'
-  | 'tandon_pah'
-  | 'pdam_pamsimas'
+  'sumur_gali' | 'sumur_bor' | 'mata_air' | 'embung' | 'sungai' | 'tandon_pah' | 'pdam_pamsimas'
 export type KondisiAir = 'baik' | 'berkurang' | 'kering' | 'rusak'
 export type KualitasAir = 'jernih' | 'keruh' | 'berbau' | 'berasa'
 export type AksesAir = 'umum' | 'pribadi'
@@ -180,15 +174,9 @@ export interface WaterSourceItem {
 
 export type DampakPartisipatif = 'rendah' | 'sedang' | 'tinggi'
 export type StatusValidasiPartisipatif =
-  | 'draf'
-  | 'menunggu_validasi'
-  | 'valid'
-  | 'perlu_revisi'
-  | 'ditolak'
+  'draf' | 'menunggu_validasi' | 'valid' | 'perlu_revisi' | 'ditolak'
 export type KesesuaianAncaman =
-  | 'sesuai'
-  | 'tidak_sesuai_underestimated'
-  | 'tidak_sesuai_perlu_verifikasi'
+  'sesuai' | 'tidak_sesuai_underestimated' | 'tidak_sesuai_perlu_verifikasi'
 
 export interface ParticipatoryCategory {
   kode: string
@@ -325,8 +313,13 @@ export function storageUrl(key: string): string {
 
 const NO_REFRESH_PATHS = ['/api/v1/auth/login', '/api/v1/auth/refresh', '/api/v1/auth/logout']
 
-async function apiRequest<T>(path: string, init: RequestInit = {}, allowRefresh = true): Promise<T> {
-  const isRawBody = init.body instanceof Uint8Array || init.body instanceof ArrayBuffer || init.body instanceof Blob
+async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  allowRefresh = true
+): Promise<T> {
+  const isRawBody =
+    init.body instanceof Uint8Array || init.body instanceof ArrayBuffer || init.body instanceof Blob
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     credentials: 'include',
@@ -482,11 +475,14 @@ export const api = {
     apiRequest<{ deleted: boolean }>(`/api/v1/articles/${id}`, { method: 'DELETE' }),
   uploadArticleCover: async (file: File) => {
     const bytes = new Uint8Array(await file.arrayBuffer())
-    return apiRequest<{ coverKey: string; uploadedBytes: number }>('/api/v1/articles/cover-upload', {
-      method: 'PUT',
-      headers: { 'Content-Type': file.type || 'application/octet-stream' },
-      body: bytes,
-    })
+    return apiRequest<{ coverKey: string; uploadedBytes: number }>(
+      '/api/v1/articles/cover-upload',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        body: bytes,
+      }
+    )
   },
 
   getMe: () => apiRequest<{ user: AuthUser }>('/api/v1/auth/me', {}, false),
@@ -497,7 +493,10 @@ export const api = {
     }),
   logout: () => apiRequest<{ loggedOut: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
   updateMe: (patch: { name: string }) =>
-    apiRequest<{ user: AuthUser }>('/api/v1/auth/me', { method: 'PATCH', body: JSON.stringify(patch) }),
+    apiRequest<{ user: AuthUser }>('/api/v1/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
   changePassword: (currentPassword: string, newPassword: string) =>
     apiRequest<{ user: AuthUser }>('/api/v1/auth/me/password', {
       method: 'POST',
@@ -506,7 +505,10 @@ export const api = {
   listUsers: (q: string) =>
     apiRequest<{ items: AuthUser[] }>(`/api/v1/auth/users?${new URLSearchParams(q ? { q } : {})}`),
   createAdmin: (payload: { username: string; password: string; name: string }) =>
-    apiRequest<{ user: AuthUser }>('/api/v1/auth/users', { method: 'POST', body: JSON.stringify(payload) }),
+    apiRequest<{ user: AuthUser }>('/api/v1/auth/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   setUserActive: (id: string, isActive: boolean) =>
     apiRequest<{ user: AuthUser }>(`/api/v1/auth/users/${id}`, {
       method: 'PATCH',

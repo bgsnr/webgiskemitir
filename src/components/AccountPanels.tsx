@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, type AuthUser } from '../lib/api'
 
-const errorText = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback)
+const errorText = (err: unknown, fallback: string) =>
+  err instanceof Error ? err.message : fallback
 
 /** Profil admin sendiri: ubah nama & ganti kata sandi (FR-AUTH-03). */
 export function MyAccountPanel({
@@ -59,7 +60,14 @@ export function MyAccountPanel({
       <form onSubmit={handleSaveName} className="form-stack">
         <label>
           <span>Nama</span>
-          <input type="text" required minLength={2} maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+          <input
+            type="text"
+            required
+            minLength={2}
+            maxLength={120}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
         </label>
         <button type="submit" className="btn-primary" disabled={busy || name.trim() === user.name}>
           Simpan Nama
@@ -122,7 +130,9 @@ export function UsersPanel({ currentUserId }: { currentUserId: string }) {
     api
       .listUsers(q)
       .then((res) => setUsers(res.items))
-      .catch((err: unknown) => setMsg({ ok: false, text: errorText(err, 'Gagal memuat pengguna.') }))
+      .catch((err: unknown) =>
+        setMsg({ ok: false, text: errorText(err, 'Gagal memuat pengguna.') })
+      )
   }, [])
 
   useEffect(() => {
@@ -160,13 +170,18 @@ export function UsersPanel({ currentUserId }: { currentUserId: string }) {
     <section className="panel">
       <h2>Pengguna</h2>
       <p className="muted-line">
-        Warga mendaftar sendiri di aplikasi Android (Google + data diri). Menonaktifkan akun langsung
-        mengeluarkannya dari semua perangkat.
+        Warga mendaftar sendiri di aplikasi Android (Google + data diri). Menonaktifkan akun
+        langsung mengeluarkannya dari semua perangkat.
       </p>
       <form onSubmit={handleSearch} className="form-stack">
         <label>
           <span>Cari nama / email / username / nomor HP</span>
-          <input type="text" maxLength={100} value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input
+            type="text"
+            maxLength={100}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
         </label>
       </form>
 
